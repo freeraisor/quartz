@@ -11,7 +11,10 @@
 #   qdeploy uninstall         - remove containers + runner (preserves repo)
 set -euo pipefail
 
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# manage.sh is symlinked as /usr/local/bin/qdeploy, so BASH_SOURCE points at
+# the symlink. Resolve it before locating lib.sh.
+SCRIPT_PATH=$(readlink -f "${BASH_SOURCE[0]}")
+SCRIPT_DIR=$(cd -- "$(dirname -- "$SCRIPT_PATH")" && pwd)
 # shellcheck source=./lib.sh
 source "$SCRIPT_DIR/lib.sh"
 load_env

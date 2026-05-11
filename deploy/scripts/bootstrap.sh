@@ -13,7 +13,7 @@
 #   sudo ./deploy/scripts/bootstrap.sh --runner-token <...>
 set -euo pipefail
 
-SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+SCRIPT_DIR=$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 if [[ -f "$SCRIPT_DIR/lib.sh" ]]; then
   # shellcheck source=./lib.sh
   source "$SCRIPT_DIR/lib.sh"

@@ -45,15 +45,14 @@ die()  { err "$1"; exit "${2:-1}"; }
 
 # ─── paths + env ────────────────────────────────────────────────────────────
 
-# Resolve the deploy root (the dir containing docker-compose.yml). Scripts live
-# under deploy/scripts/, so cd up twice.
-__qc_script_dir() {
-  local src=${BASH_SOURCE[1]:-${BASH_SOURCE[0]}}
-  cd -- "$(dirname -- "$src")" && pwd
-}
-SCRIPTS_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+# Resolve the deploy root (the dir containing docker-compose.yml). The caller
+# might invoke us through a symlink (e.g. /usr/local/bin/qdeploy), so we
+# resolve real paths before walking up. Scripts live under deploy/scripts/.
+__qc_lib_path=$(readlink -f "${BASH_SOURCE[0]}")
+SCRIPTS_DIR=$(cd -- "$(dirname -- "$__qc_lib_path")" && pwd)
 DEPLOY_DIR=$(cd -- "$SCRIPTS_DIR/.." && pwd)
 SITE_DIR=$(cd -- "$DEPLOY_DIR/.." && pwd)
+unset __qc_lib_path
 readonly SCRIPTS_DIR DEPLOY_DIR SITE_DIR
 
 load_env() {
