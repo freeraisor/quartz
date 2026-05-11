@@ -149,3 +149,66 @@ export async function writeFile(
     await writable.close()
   }
 }
+
+/** Write a binary Blob to a vault-relative path, creating directories as needed. */
+export async function writeBinaryFile(
+  vault: FSDirectoryHandle,
+  relPath: string,
+  blob: Blob,
+): Promise<void> {
+  const file = await resolveFile(vault, relPath, true)
+  const writable = await file.createWritable()
+  try {
+    await writable.write(blob)
+  } finally {
+    await writable.close()
+  }
+}
+
+/** List file names directly inside a vault-relative directory. Missing dir → []. */
+export async function listFiles(vault: FSDirectoryHandle, relDir: string): Promise<string[]> {
+  const segments = relDir.split("/").filter(Boolean)
+  let dir = vault
+  for (const segment of segments) {
+    try {
+      dir = await dir.getDirectoryHandle(segment, { create: false })
+    } catch {
+      return []
+    }
+  }
+  const names: string[] = []
+  const iterable = (dir as unknown as { values(): AsyncIterable<FileSystemHandle> }).values()
+  for await (const entry of iterable) {
+    if (entry.kind === "file") names.push(entry.name)
+  }
+  return names
+}
+
+/** Delete a vault-relative file. Missing file → no-op. */
+export async function deleteFile(vault: FSDirectoryHandle, relPath: string): Promise<void> {
+  const segments = relPath.split("/").filter(Boolean)
+  if (segments.length === 0) return
+  const fileName = segments.pop()!
+  let dir = vault
+  for (const segment of segments) {
+    try {
+      dir = await dir.getDirectoryHandle(segment, { create: false })
+    } catch {
+      return
+    }
+  }
+  try {
+    await dir.removeEntry(fileName)
+  } catch {
+    // ignore missing file
+  }
+}
+
+/**
+ * For a canvas source path like `maps/krynn.tldr`, return the matching assets
+ * directory `maps/krynn.assets`. Used both at write time (where to put new
+ * assets) and at GC time (where to scan for orphans).
+ */
+export function assetDirFor(sourcePath: string): string {
+  return sourcePath.replace(/\.tldr$/i, ".assets")
+}

@@ -27,6 +27,7 @@ import {
   pickVault,
   writeFile,
 } from "./persistence"
+import { gcOrphanAssets, registerVaultAssetHandler } from "./assetHandler"
 
 declare global {
   interface Window {
@@ -206,6 +207,10 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
   const [saving, setSaving] = useState(false)
   const [statusMessage, setStatusMessage] = useState<string | null>(null)
   const initialLoadRef = useRef(true)
+  // Latest vault handle, consulted lazily by the asset handler. Using a ref
+  // means we don't have to re-register the handler whenever the connection
+  // status flips.
+  const vaultHandleRef = useRef<FileSystemDirectoryHandle | null>(null)
 
   useEffect(() => {
     if (!isEdit) return
@@ -215,8 +220,21 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
       )
       return
     }
-    getVaultHandle().then((h) => setVaultConnected(!!h))
+    getVaultHandle().then((h) => {
+      vaultHandleRef.current = h
+      setVaultConnected(!!h)
+    })
   }, [isEdit])
+
+  // Register the asset handler once we have an editor in edit mode. It pulls
+  // the current vault from vaultHandleRef on each upload, falling back to a
+  // data-URL embed when no vault is connected yet.
+  useEffect(() => {
+    if (!editor || !isEdit) return
+    const sourcePath = readSourcePath()
+    if (!sourcePath) return
+    return registerVaultAssetHandler(editor, () => vaultHandleRef.current, sourcePath)
+  }, [editor, isEdit])
 
   // Selection tracking
   useEffect(() => {
@@ -338,7 +356,8 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
 
   async function connectVault() {
     try {
-      await pickVault()
+      const handle = await pickVault()
+      vaultHandleRef.current = handle
       setVaultConnected(true)
       setStatusMessage("Vault connected")
     } catch (err) {
@@ -365,6 +384,7 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
         setStatusMessage("Vault permission denied")
         return
       }
+      vaultHandleRef.current = handle
       const sourcePath = readSourcePath()
       if (!sourcePath) {
         setStatusMessage("No source-path on this page; can't determine target file")
@@ -373,7 +393,16 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
       const json = await serializeTldrawJson(editor)
       await writeFile(handle, sourcePath, json)
       setDirty(false)
-      setStatusMessage(`Saved ${sourcePath}`)
+      // Best-effort orphan asset cleanup. Failures don't block the save.
+      let gcSuffix = ""
+      try {
+        const { deleted } = await gcOrphanAssets(editor, handle, sourcePath)
+        if (deleted.length > 0)
+          gcSuffix = ` (gc: ${deleted.length} asset${deleted.length === 1 ? "" : "s"})`
+      } catch (err) {
+        console.warn("[canvas] asset gc failed", err)
+      }
+      setStatusMessage(`Saved ${sourcePath}${gcSuffix}`)
     } catch (err) {
       setStatusMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`)
     } finally {
