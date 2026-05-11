@@ -49,10 +49,14 @@ cmd_status() {
   fi
 
   step "Runner"
-  if systemctl is-active --quiet 'actions.runner.*quartz-runner*' 2>/dev/null; then
-    ok "GitHub Actions runner: active"
+  local svc
+  svc=$(systemctl list-units --type=service --no-legend 'actions.runner.*' 2>/dev/null | awk '{print $1}' | head -1)
+  if [[ -n "$svc" ]] && systemctl is-active --quiet "$svc"; then
+    ok "GitHub Actions runner: active ($svc)"
+  elif [[ -n "$svc" ]]; then
+    warn "Runner service exists but is not active: $svc"
   else
-    warn "GitHub Actions runner not running (run bootstrap.sh)"
+    warn "GitHub Actions runner not installed (run bootstrap.sh)"
   fi
 
   step "Site"
@@ -97,13 +101,16 @@ cmd_uninstall() {
   ok "stopped"
 
   step "Removing runner service"
-  local runner_dir="/home/quartz-runner/runner"
+  local runner_dir="$DEPLOY_ROOT/runner"
   if [[ -x "$runner_dir/svc.sh" ]]; then
-    pushd "$runner_dir" >/dev/null
-    ./svc.sh stop 2>/dev/null || true
-    ./svc.sh uninstall 2>/dev/null || true
-    popd >/dev/null
+    (cd "$runner_dir" && ./svc.sh stop 2>/dev/null || true)
+    (cd "$runner_dir" && ./svc.sh uninstall 2>/dev/null || true)
     ok "runner service removed"
+  elif [[ -x "/home/quartz-runner/runner/svc.sh" ]]; then
+    # Legacy location from earlier bootstraps.
+    (cd "/home/quartz-runner/runner" && ./svc.sh stop 2>/dev/null || true)
+    (cd "/home/quartz-runner/runner" && ./svc.sh uninstall 2>/dev/null || true)
+    ok "runner service removed (legacy path)"
   else
     info "no runner to uninstall"
   fi

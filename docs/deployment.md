@@ -70,9 +70,10 @@ What this does (`deploy/scripts/bootstrap.sh`):
 1. Installs Docker + the compose plugin.
 2. Clones the site repo into `/opt/quartz-canvas/site`.
 3. Creates a `deploy/.env` from the template.
-4. Downloads the official GitHub Actions runner, registers it as
-   `<hostname>-quartz` with labels `self-hosted,Linux,quartz`, installs it
-   as a systemd service.
+4. Downloads the official GitHub Actions runner into
+   `/opt/quartz-canvas/runner`, registers it as `<hostname>-quartz` with
+   labels `self-hosted,Linux,quartz`, installs it as a systemd service
+   running as root (single-tenant VPS; runner needs docker anyway).
 5. Symlinks `/usr/local/bin/qdeploy` → the management menu.
 
 Then edit `/opt/quartz-canvas/site/deploy/.env`:
@@ -193,11 +194,15 @@ repos are the entire state.
 │   │   ├── .env             # local, git-ignored
 │   │   └── scripts/         # deploy.sh, manage.sh, bootstrap.sh, lib.sh
 │   └── content/             # populated by deploy.sh, never committed
-└── content/                 # clone of vault repo (source of truth)
+├── content/                 # clone of vault repo (source of truth)
+└── runner/                  # GitHub Actions runner binary + config
 
-/home/quartz-runner/runner/  # GitHub Actions runner
 /usr/local/bin/qdeploy       # → site/deploy/scripts/manage.sh
 ```
+
+Everything under `/opt/quartz-canvas/` is owned by root — no separate
+runner user, no permission gymnastics. The systemd service for the runner
+also runs as root.
 
 ## Troubleshooting
 
@@ -206,9 +211,13 @@ repos are the entire state.
 - **Runner never picks up the job.** `systemctl status 'actions.runner.*'`
   on the VPS. If the service isn't there, re-run bootstrap with a fresh
   `--runner-token`.
-- **`docker: permission denied`.** The runner user must be in the `docker`
-  group. `bootstrap.sh` adds it, but you may need to log out / restart the
-  runner service.
+- **`docker: permission denied`.** The runner runs as root after the new
+  bootstrap, so this shouldn't happen. If you migrated from an older
+  bootstrap that used the `quartz-runner` user, run
+  `sudo chown -R root:root /opt/quartz-canvas` and re-run bootstrap.
+- **`git fatal: detected dubious ownership`.** Same root cause as above —
+  the older bootstrap left files owned by `quartz-runner`. Fix with the
+  chown command, then `git -C /opt/quartz-canvas/site pull`.
 - **Stuck on a bad deploy.** `qdeploy logs` to see what Caddy says. The
   previous image is still tagged with its timestamp:
   `docker images quartz-canvas` then

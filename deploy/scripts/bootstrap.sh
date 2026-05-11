@@ -3,6 +3,12 @@
 # put `qdeploy` in /usr/local/bin pointing at manage.sh. Idempotent — running
 # it again upgrades and re-registers the runner.
 #
+# Everything runs as root. This is intentional: the VPS is single-tenant,
+# the runner needs docker anyway, and splitting into a dedicated runner user
+# only buys file-ownership friction (git's "dubious ownership" complaints,
+# permission denied when SSHing in as root for manual ops). If you want
+# multi-tenant isolation, that's a different deployment shape.
+#
 # Usage:
 #   curl -fsSL https://raw.githubusercontent.com/<you>/quartz-extended/<branch>/deploy/scripts/bootstrap.sh | sudo bash -s -- \
 #     --site-repo https://github.com/<you>/quartz-extended \
@@ -45,7 +51,7 @@ while [[ $# -gt 0 ]]; do
     --runner-labels)RUNNER_LABELS="$2"; shift 2 ;;
     --deploy-root)  DEPLOY_ROOT="$2"; shift 2 ;;
     -h|--help)
-      sed -n '2,15p' "$0"; exit 0 ;;
+      sed -n '2,20p' "$0"; exit 0 ;;
     *)
       die "Unknown argument: $1" ;;
   esac
@@ -83,37 +89,20 @@ else
   ok "Docker already present ($(docker --version))"
 fi
 
-# ─── runner user (created early so we can chown the site repo to it) ───────
-
-step "Runner user"
-if ! id -u quartz-runner >/dev/null 2>&1; then
-  useradd --create-home --shell /bin/bash quartz-runner
-  ok "Created user quartz-runner"
-else
-  ok "User quartz-runner exists"
-fi
-usermod -aG docker quartz-runner 2>/dev/null || true
-
 # ─── site repo ──────────────────────────────────────────────────────────────
 
 step "Site repo"
 mkdir -p "$DEPLOY_ROOT"
 if [[ -d "$DEPLOY_ROOT/site/.git" ]]; then
-  sudo -u quartz-runner git -C "$DEPLOY_ROOT/site" fetch --quiet origin
-  sudo -u quartz-runner git -C "$DEPLOY_ROOT/site" checkout --quiet "$BRANCH" 2>/dev/null || true
-  sudo -u quartz-runner git -C "$DEPLOY_ROOT/site" pull --rebase --quiet --ff-only
+  git -C "$DEPLOY_ROOT/site" fetch --quiet origin
+  git -C "$DEPLOY_ROOT/site" checkout --quiet "$BRANCH" 2>/dev/null || true
+  git -C "$DEPLOY_ROOT/site" pull --rebase --quiet --ff-only
   ok "Site repo updated"
 else
   [[ -n "$SITE_REPO" ]] || die "--site-repo is required on first bootstrap"
-  chown quartz-runner:quartz-runner "$DEPLOY_ROOT"
-  sudo -u quartz-runner git clone --quiet --branch "$BRANCH" "$SITE_REPO" "$DEPLOY_ROOT/site"
+  git clone --quiet --branch "$BRANCH" "$SITE_REPO" "$DEPLOY_ROOT/site"
   ok "Site repo cloned to $DEPLOY_ROOT/site"
 fi
-
-# Make sure the runner owns everything end-to-end (covers cases where
-# manage.sh wrote files earlier as root).
-chown -R quartz-runner:quartz-runner "$DEPLOY_ROOT"
-ok "Ownership: quartz-runner:quartz-runner"
 
 # ─── .env ───────────────────────────────────────────────────────────────────
 
@@ -136,12 +125,8 @@ ok "qdeploy → $DEPLOY_ROOT/site/deploy/scripts/manage.sh"
 # ─── GitHub Actions runner ──────────────────────────────────────────────────
 
 step "GitHub Actions runner"
-# (user was created earlier; just make sure docker group is still there)
-usermod -aG docker quartz-runner 2>/dev/null || true
-
-RUNNER_DIR="/home/quartz-runner/runner"
+RUNNER_DIR="$DEPLOY_ROOT/runner"
 mkdir -p "$RUNNER_DIR"
-chown -R quartz-runner:quartz-runner "$RUNNER_DIR"
 
 if [[ ! -x "$RUNNER_DIR/run.sh" ]]; then
   arch=$(uname -m)
@@ -153,31 +138,31 @@ if [[ ! -x "$RUNNER_DIR/run.sh" ]]; then
   latest=$(curl -fsSL https://api.github.com/repos/actions/runner/releases/latest | jq -r .tag_name | sed 's/^v//')
   url="https://github.com/actions/runner/releases/download/v${latest}/actions-runner-linux-${rarch}-${latest}.tar.gz"
   info "Downloading runner $latest ($rarch)"
-  sudo -u quartz-runner bash -c "cd '$RUNNER_DIR' && curl -fsSL -o runner.tar.gz '$url' && tar xzf runner.tar.gz && rm runner.tar.gz"
+  (cd "$RUNNER_DIR" && curl -fsSL -o runner.tar.gz "$url" && tar xzf runner.tar.gz && rm runner.tar.gz)
   ok "Runner unpacked"
 else
   ok "Runner already unpacked"
 fi
 
+# Newer runner versions refuse to configure/run as root unless this is set.
+export RUNNER_ALLOW_RUNASROOT=1
+
 if [[ -n "$RUNNER_TOKEN" && -n "$SITE_REPO" ]]; then
   # Re-register cleanly: remove old config if present (it's tied to a token).
   if [[ -f "$RUNNER_DIR/.runner" ]]; then
-    sudo -u quartz-runner bash -c "cd '$RUNNER_DIR' && ./config.sh remove --token '$RUNNER_TOKEN'" || true
+    (cd "$RUNNER_DIR" && ./config.sh remove --token "$RUNNER_TOKEN") || true
   fi
-  sudo -u quartz-runner bash -c "cd '$RUNNER_DIR' && ./config.sh --unattended \
-    --url '$SITE_REPO' \
-    --token '$RUNNER_TOKEN' \
-    --name '$RUNNER_NAME' \
-    --labels '$RUNNER_LABELS' \
+  (cd "$RUNNER_DIR" && ./config.sh --unattended \
+    --url "$SITE_REPO" \
+    --token "$RUNNER_TOKEN" \
+    --name "$RUNNER_NAME" \
+    --labels "$RUNNER_LABELS" \
     --work _work \
-    --replace"
+    --replace)
   ok "Runner registered as $RUNNER_NAME"
 
-  # Install as a systemd service.
-  pushd "$RUNNER_DIR" >/dev/null
-  ./svc.sh install quartz-runner
-  ./svc.sh start
-  popd >/dev/null
+  # Install as a systemd service running as root.
+  (cd "$RUNNER_DIR" && ./svc.sh install root && ./svc.sh start)
   ok "Runner service started"
 else
   warn "Skipping runner registration (no --runner-token / --site-repo)"
