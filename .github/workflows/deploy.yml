@@ -35,9 +35,9 @@ jobs:
 
       - name: Deploy
         # bootstrap.sh leaves the live working tree at /opt/quartz-canvas/site
-        # with deploy.sh; the workflow's own checkout is throwaway so we don't
-        # depend on it. The runner user is in the docker group.
-        run: sudo -n /opt/quartz-canvas/site/deploy/scripts/deploy.sh
+        # owned by the runner user; the workflow's own checkout is throwaway
+        # so we don't depend on it. Docker access is via group membership.
+        run: /opt/quartz-canvas/site/deploy/scripts/deploy.sh
 
       - name: Status
         if: always()

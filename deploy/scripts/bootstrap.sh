@@ -83,20 +83,37 @@ else
   ok "Docker already present ($(docker --version))"
 fi
 
+# ─── runner user (created early so we can chown the site repo to it) ───────
+
+step "Runner user"
+if ! id -u quartz-runner >/dev/null 2>&1; then
+  useradd --create-home --shell /bin/bash quartz-runner
+  ok "Created user quartz-runner"
+else
+  ok "User quartz-runner exists"
+fi
+usermod -aG docker quartz-runner 2>/dev/null || true
+
 # ─── site repo ──────────────────────────────────────────────────────────────
 
 step "Site repo"
 mkdir -p "$DEPLOY_ROOT"
 if [[ -d "$DEPLOY_ROOT/site/.git" ]]; then
-  git -C "$DEPLOY_ROOT/site" fetch --quiet origin
-  git -C "$DEPLOY_ROOT/site" checkout --quiet "$BRANCH" 2>/dev/null || true
-  git -C "$DEPLOY_ROOT/site" pull --rebase --quiet --ff-only
+  sudo -u quartz-runner git -C "$DEPLOY_ROOT/site" fetch --quiet origin
+  sudo -u quartz-runner git -C "$DEPLOY_ROOT/site" checkout --quiet "$BRANCH" 2>/dev/null || true
+  sudo -u quartz-runner git -C "$DEPLOY_ROOT/site" pull --rebase --quiet --ff-only
   ok "Site repo updated"
 else
   [[ -n "$SITE_REPO" ]] || die "--site-repo is required on first bootstrap"
-  git clone --quiet --branch "$BRANCH" "$SITE_REPO" "$DEPLOY_ROOT/site"
+  chown quartz-runner:quartz-runner "$DEPLOY_ROOT"
+  sudo -u quartz-runner git clone --quiet --branch "$BRANCH" "$SITE_REPO" "$DEPLOY_ROOT/site"
   ok "Site repo cloned to $DEPLOY_ROOT/site"
 fi
+
+# Make sure the runner owns everything end-to-end (covers cases where
+# manage.sh wrote files earlier as root).
+chown -R quartz-runner:quartz-runner "$DEPLOY_ROOT"
+ok "Ownership: quartz-runner:quartz-runner"
 
 # ─── .env ───────────────────────────────────────────────────────────────────
 
@@ -119,14 +136,8 @@ ok "qdeploy → $DEPLOY_ROOT/site/deploy/scripts/manage.sh"
 # ─── GitHub Actions runner ──────────────────────────────────────────────────
 
 step "GitHub Actions runner"
-if ! id -u quartz-runner >/dev/null 2>&1; then
-  useradd --create-home --shell /bin/bash quartz-runner
-  usermod -aG docker quartz-runner
-  ok "Created user quartz-runner"
-else
-  usermod -aG docker quartz-runner
-  ok "User quartz-runner exists"
-fi
+# (user was created earlier; just make sure docker group is still there)
+usermod -aG docker quartz-runner 2>/dev/null || true
 
 RUNNER_DIR="/home/quartz-runner/runner"
 mkdir -p "$RUNNER_DIR"
