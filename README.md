@@ -21,9 +21,14 @@ into interactive [tldraw](https://tldraw.dev) pages on the site:
   writes `.tldr` (and dropped assets) back to your vault via File System
   Access. Production builds are pure static, view-only.
 
-See [`docs/features/canvas.md`](docs/features/canvas.md) for usage and
-[`spec/canvas.md`](spec/canvas.md) for the per-phase development notes
-and design decisions.
+- **[Quickstart](docs/quickstart.md)** — launch view/edit, create your first
+  board and map in 5 minutes.
+- **[Canvas feature page](docs/features/canvas.md)** — full reference for
+  layers, links, assets, picker, dev workflow.
+- **[Deployment](docs/deployment.md)** — host on a Linux VPS with two repos,
+  a self-hosted runner, and one bootstrap command. State lives in git only.
+- **[`spec/canvas.md`](spec/canvas.md)** — per-phase development notes and
+  design decisions.
 
 ## Sponsors
 

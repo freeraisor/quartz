@@ -1,0 +1,14 @@
+.git
+.github
+.quartz-cache
+.claude
+node_modules
+public
+deploy
+docs
+spec
+references
+*.md
+!CLAUDE.md
+!AGENTS.md
+!README.md

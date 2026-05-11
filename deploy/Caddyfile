@@ -1,0 +1,41 @@
+# Caddy serves the built Quartz site from /srv. Auto-HTTPS via ACME when
+# {$DOMAIN} resolves to a real hostname; for local / IP-only setups set
+# DOMAIN=:80 and Caddy will just serve plain HTTP.
+
+{
+	# ACME email comes from the environment so the same image can be reused
+	# across deployments. Empty string is fine for non-HTTPS modes.
+	email {$ACME_EMAIL:""}
+}
+
+{$DOMAIN::80} {
+	root * /srv
+	encode gzip zstd
+	file_server
+
+	# Quartz emits a 404.html — surface it for any missing page.
+	handle_errors {
+		@404 expression {http.error.status_code} == 404
+		handle @404 {
+			rewrite * /404.html
+			file_server
+		}
+	}
+
+	# Long-cache the immutable build artefacts (everything has hashes or
+	# changes with each build).
+	@static {
+		path /static/*
+		path *.css
+		path *.js
+		path *.woff2
+	}
+	header @static Cache-Control "public, max-age=31536000, immutable"
+
+	# HTML pages should always revalidate so a deploy is visible immediately.
+	@html {
+		path *.html
+		path /
+	}
+	header @html Cache-Control "no-cache"
+}
