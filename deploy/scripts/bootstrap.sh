@@ -106,10 +106,11 @@ fi
 step "Site repo"
 mkdir -p "$DEPLOY_ROOT"
 if [[ -d "$DEPLOY_ROOT/site/.git" ]]; then
-  git -C "$DEPLOY_ROOT/site" fetch --quiet origin
+  # Hard-reset to origin so local mode/whitespace drift never blocks bootstrap.
+  git -C "$DEPLOY_ROOT/site" fetch --quiet origin "$BRANCH"
   git -C "$DEPLOY_ROOT/site" checkout --quiet "$BRANCH" 2>/dev/null || true
-  git -C "$DEPLOY_ROOT/site" pull --rebase --quiet --ff-only
-  ok "Site repo updated"
+  git -C "$DEPLOY_ROOT/site" reset --hard --quiet "origin/$BRANCH"
+  ok "Site repo synced to origin/$BRANCH"
 else
   [[ -n "$SITE_REPO" ]] || die "--site-repo is required on first bootstrap"
   git clone --quiet --branch "$BRANCH" "$SITE_REPO" "$DEPLOY_ROOT/site"

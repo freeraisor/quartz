@@ -21,10 +21,14 @@ step "Site repo"
 if [[ -d "$SITE_DIR/.git" ]]; then
   info "$(git -C "$SITE_DIR" remote get-url origin 2>/dev/null || echo "(local)")"
   run git -C "$SITE_DIR" fetch --quiet --prune origin
-  if git -C "$SITE_DIR" symbolic-ref -q HEAD >/dev/null; then
-    run git -C "$SITE_DIR" pull --rebase --quiet --ff-only
+  # Auto-deploy: hard-reset to origin/<current branch> so any local drift
+  # (mode bits, accidental edits) is wiped. The branch source of truth is
+  # whatever's checked out — usually the one bootstrap pinned.
+  branch=$(git -C "$SITE_DIR" symbolic-ref --short HEAD 2>/dev/null || true)
+  if [[ -n "$branch" ]] && git -C "$SITE_DIR" rev-parse --verify --quiet "origin/$branch" >/dev/null; then
+    run git -C "$SITE_DIR" reset --hard --quiet "origin/$branch"
   else
-    info "detached HEAD, skipping pull"
+    info "detached HEAD or no upstream — using working tree as-is"
   fi
   ok "Site at $(git -C "$SITE_DIR" rev-parse --short HEAD) ($(git -C "$SITE_DIR" log -1 --format=%s | head -c 60))"
 else

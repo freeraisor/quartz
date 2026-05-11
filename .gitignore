@@ -9,3 +9,8 @@ tsconfig.tsbuildinfo
 private/
 .replit
 replit.nix
+
+# Canvas deploy — local config and content staged for build.
+deploy/.env
+content/
+!content/.gitkeep
