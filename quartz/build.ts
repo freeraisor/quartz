@@ -6,6 +6,7 @@ import { rm } from "fs/promises"
 import { GlobbyFilterFunction, isGitIgnored } from "globby"
 import { styleText } from "util"
 import { parseMarkdown } from "./processors/parse"
+import { parseCanvas, parseCanvasFile } from "./processors/parseCanvas"
 import { filterContent } from "./processors/filter"
 import { emitContent } from "./processors/emit"
 import cfg from "../quartz.config"
@@ -26,6 +27,10 @@ type ContentMap = Map<
   FilePath,
   | {
       type: "markdown"
+      content: ProcessedContent
+    }
+  | {
+      type: "canvas"
       content: ProcessedContent
     }
   | {
@@ -73,20 +78,27 @@ async function buildQuartz(argv: Argv, mut: Mutex, clientRefresh: () => void) {
   perf.addEvent("glob")
   const allFiles = await glob("**/*.*", argv.directory, cfg.configuration.ignorePatterns)
   const markdownPaths = allFiles.filter((fp) => fp.endsWith(".md")).sort()
+  const canvasPaths = allFiles.filter((fp) => fp.endsWith(".tldr")).sort()
   console.log(
-    `Found ${markdownPaths.length} input files from \`${argv.directory}\` in ${perf.timeSince("glob")}`,
+    `Found ${markdownPaths.length} markdown and ${canvasPaths.length} canvas input files from \`${argv.directory}\` in ${perf.timeSince("glob")}`,
   )
 
   const filePaths = markdownPaths.map((fp) => joinSegments(argv.directory, fp) as FilePath)
+  const canvasFilePaths = canvasPaths.map((fp) => joinSegments(argv.directory, fp) as FilePath)
   ctx.allFiles = allFiles
   ctx.allSlugs = allFiles.map((fp) => slugifyFilePath(fp as FilePath))
 
-  const parsedFiles = await parseMarkdown(ctx, filePaths)
+  const parsedMarkdown = await parseMarkdown(ctx, filePaths)
+  const parsedCanvas = await parseCanvas(ctx, canvasFilePaths)
+  const parsedFiles = [...parsedMarkdown, ...parsedCanvas]
   const filteredContent = filterContent(ctx, parsedFiles)
 
   await emitContent(ctx, filteredContent)
   console.log(
-    styleText("green", `Done processing ${markdownPaths.length} files in ${perf.timeSince()}`),
+    styleText(
+      "green",
+      `Done processing ${markdownPaths.length + canvasPaths.length} files in ${perf.timeSince()}`,
+    ),
   )
   release()
 
@@ -114,8 +126,10 @@ async function startWatching(
 
   for (const content of initialContent) {
     const [_tree, vfile] = content
-    contentMap.set(vfile.data.relativePath!, {
-      type: "markdown",
+    const relativePath = vfile.data.relativePath!
+    const type = relativePath.endsWith(".tldr") ? "canvas" : "markdown"
+    contentMap.set(relativePath, {
+      type,
       content,
     })
   }
@@ -201,19 +215,35 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
   }
 
   const staticResources = getStaticResourcesFromPlugins(ctx)
-  const pathsToParse: FilePath[] = []
+  const markdownPathsToParse: FilePath[] = []
+  const canvasPathsToParse: FilePath[] = []
   for (const [fp, type] of Object.entries(changesSinceLastBuild)) {
-    if (type === "delete" || path.extname(fp) !== ".md") continue
+    if (type === "delete") continue
+    const ext = path.extname(fp)
     const fullPath = joinSegments(argv.directory, toPosixPath(fp)) as FilePath
-    pathsToParse.push(fullPath)
+    if (ext === ".md") {
+      markdownPathsToParse.push(fullPath)
+    } else if (ext === ".tldr") {
+      canvasPathsToParse.push(fullPath)
+    }
   }
 
-  const parsed = await parseMarkdown(ctx, pathsToParse)
-  for (const content of parsed) {
+  const parsedMarkdown = await parseMarkdown(ctx, markdownPathsToParse)
+  for (const content of parsedMarkdown) {
     contentMap.set(content[1].data.relativePath!, {
       type: "markdown",
       content,
     })
+  }
+
+  for (const canvasPath of canvasPathsToParse) {
+    const content = await parseCanvasFile(ctx, canvasPath)
+    if (content) {
+      contentMap.set(content[1].data.relativePath!, {
+        type: "canvas",
+        content,
+      })
+    }
   }
 
   // update state using changesSinceLastBuild
@@ -225,9 +255,9 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
       contentMap.delete(file as FilePath)
     }
 
-    // manually track non-markdown files as processed files only
-    // contains markdown files
-    if (change === "add" && path.extname(file) !== ".md") {
+    // manually track files we don't parse as "other"
+    const ext = path.extname(file)
+    if (change === "add" && ext !== ".md" && ext !== ".tldr") {
       contentMap.set(file as FilePath, {
         type: "other",
       })
@@ -237,7 +267,7 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
   const changeEvents: ChangeEvent[] = Object.entries(changesSinceLastBuild).map(([fp, type]) => {
     const path = fp as FilePath
     const processedContent = contentMap.get(path)
-    if (processedContent?.type === "markdown") {
+    if (processedContent?.type === "markdown" || processedContent?.type === "canvas") {
       const [_tree, file] = processedContent.content
       return {
         type,
@@ -258,8 +288,8 @@ async function rebuild(changes: ChangeEvent[], clientRefresh: () => void, buildD
   let processedFiles = filterContent(
     ctx,
     Array.from(contentMap.values())
-      .filter((file) => file.type === "markdown")
-      .map((file) => file.content),
+      .filter((file) => file.type === "markdown" || file.type === "canvas")
+      .map((file) => (file as { content: ProcessedContent }).content),
   )
 
   let emittedFiles = 0

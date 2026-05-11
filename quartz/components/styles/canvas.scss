@@ -1,0 +1,25 @@
+.canvas-page {
+  position: relative;
+  width: 100%;
+  height: calc(100vh - 8rem);
+  min-height: 32rem;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--lightgray);
+  border-radius: 8px;
+  background: var(--light);
+}
+
+#canvas-root {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas-missing {
+  padding: 2rem;
+  color: var(--gray);
+  font-style: italic;
+}

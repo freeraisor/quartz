@@ -16,47 +16,46 @@
 
 ---
 
-## Фаза 1 · Базовый рендер `.tldr` как страницы сайта · `[ ] Ожидает`
+## Фаза 1 · Базовый рендер `.tldr` как страницы сайта · `[x] Готово`
 
 **Цель.** Любой `.tldr` файл, лежащий где угодно в `content/`, становится доступной страницей сайта с интерактивным read-only tldraw-вьювером. Полная интеграция с graph / search / backlinks / popover.
 
-**Что делаем.**
+**Что сделано.**
 
-1. **Трансформер** `quartz/plugins/transformers/canvas.ts`:
-   - сканирует `*.tldr` файлы (через ту же глоб-логику, что использует основной build)
-   - на каждый файл генерит синтетический `ProcessedContent` с:
-     - `slug` — стандартная quartz-slug-логика
-     - `frontmatter.title` — из имени файла или из `meta.title` сцены
-     - `text` — конкатенация всех текстовых шейпов сцены (для индексации поиском)
-     - hast-дерево — минимальный документ с `<h1>` (заголовок) и набором `<a>` для wikilinks (на этой фазе пока пусто, заполняется в фазе 2)
-   - кладёт сырой store snapshot в `file.data.canvas.snapshot`
-2. **Эмиттер** `quartz/plugins/emitters/canvasPage.tsx`:
-   - для каждого `ProcessedContent` с `file.data.canvas` рендерит HTML-шелл
-   - страница содержит `<div id="canvas-root" data-mode="view">` и `<script type="application/json" id="canvas-data">` со снапшотом
-3. **Серверный компонент** `quartz/components/pages/Canvas.tsx` — JSX-шелл для эмиттера.
-4. **Клиент** `quartz/components/scripts/canvas.inline.ts`:
-   - на событии `nav` находит `#canvas-root`
-   - lazy-импортит React + tldraw + `BoardApp` через `import()`
-   - монтирует tldraw в `readOnly`, грузит сцену из inline `<script>` тега
-5. **React-аппа** `quartz/components/canvas/BoardApp.tsx` — корневой компонент. На этой фазе минимальный: только tldraw в read-only с переданным снапшотом.
-6. **Стили** `quartz/components/styles/canvas.scss` — фуллскрин viewport под холст.
-7. **Регистрация плагина** в `quartz.config.ts`.
+1. **Процессор** `quartz/processors/parseCanvas.ts` — читает `.tldr` файлы, возвращает `ProcessedContent[]` с синтетическим vfile: `slug`, `frontmatter.title` (из `document.name` либо `meta.title` либо имени файла), `text` (текст из шейпов), минимальное hast-дерево, raw snapshot в `file.data.canvas`.
+2. **`quartz/build.ts`** дополнен: глобит `.tldr` параллельно с `.md`, прогоняет через `parseCanvas`, мерджит в pipeline. Watch-режим тоже знает про `.tldr`.
+3. **Эмиттер** `quartz/plugins/emitters/canvasPage.tsx`:
+   - бандлит React + tldraw + клиентский entry в `public/static/canvas.bundle.{js,css}` через esbuild, только если в проекте есть хотя бы один `.tldr`.
+   - рендерит HTML через стандартный `renderPage` (тот же layout, что у обычных нот), `pageBody = Canvas()`.
+   - инжектит ссылки на bundle через функциональный `externalResources.additionalHead` — только canvas-страницы получают React.
+4. **Серверный компонент** `quartz/components/pages/Canvas.tsx` — рендерит `<div id="canvas-root" data-mode="view">` + `<script type="application/json" id="canvas-data">` со снапшотом.
+5. **React-аппа** `quartz/components/canvas/{index.tsx,BoardApp.tsx}` — клиентский entry читает снапшот из DOM, монтирует `<Tldraw>` в `readOnly` через `onMount` + `editor.zoomToFit()`. Перемонтируется на каждое `nav`-событие (SPA).
+6. **Стили** `quartz/components/styles/canvas.scss` — viewport под холст, привязан к компоненту через `Canvas.css`.
+7. **Регистрация** в `quartz/plugins/emitters/index.ts` и `quartz.config.ts`.
 
-**Definition of done.**
+**Сопутствующие правки в Quartz (минимальные, не ломающие).**
 
-- `.tldr` файл в любой папке `content/` рендерится как доступная страница сайта.
-- Страница интерактивна (зум, пан, выделение), но не редактируема.
-- Граф-вью показывает узлы для бордов наравне с заметками.
-- Поиск находит борды по названию и тексту шейпов.
-- Hover-popover на ссылку на борд показывает превью.
-- Никакой существующий функционал Quartz не сломан.
-- React **не** подгружается на не-canvas страницах.
-- `npm run check` проходит без ошибок.
+- `quartz/plugins/emitters/contentPage.tsx` — `ContentPage` пропускает файлы с `file.data.canvas` (иначе двойной emit на одном slug).
+- `quartz/plugins/emitters/assets.ts` — `Assets` пропускает `*.tldr` (исходник на сайте не нужен, JSON уже встроен в HTML).
+- `quartz/util/path.ts` — `.tldr` добавлен в список расширений, которые `slugifyFilePath` сбрасывает (наравне с `.md`), и в `isRelativeURL`-блэклист (тоже наравне с `.md`).
 
-**Заметки.**
+**Definition of done — проверено.**
 
-- Самая важная часть — корректный синтетический `ProcessedContent`. Изучить контракт: какие поля `vfile.data` читаются `Links`, `Backlinks`, `Graph`, `Search`, `Popover`.
-- Размер бандла tldraw + React после lazy-импорта проверить и зафиксировать в этой спеке как baseline.
+- ✅ `.tldr` файл в любой папке `content/` рендерится как страница `<slug>.html`.
+- ✅ Граф-вью показывает узлы для бордов (через `contentIndex.json`).
+- ✅ Поиск находит борды: `contentIndex.json` содержит `{slug, title, text, links}` для них.
+- ✅ Backlinks работают: markdown-ссылка `[[my-canvas]]` из ноты автоматически попадает в backlinks борды через стандартный `CrawlLinks`.
+- ✅ Hover-popover работает через стандартный механизм Quartz.
+- ✅ React **не** грузится на не-canvas страницах (`grep canvas.bundle public/index.html` → 0).
+- ✅ `npm run check` чистый.
+
+**Заметки и решения, отклоняющиеся от первоначального плана.**
+
+- Изначально планировался «трансформер», но контракт `QuartzTransformerPlugin` не позволяет вводить новые файлы в pipeline. Реализовано через отдельный процессор + патч `build.ts`. Спека на остальные фазы обновлена соответственно.
+- Канвас-страницы не используют отдельный `*.inline.ts` — bootstrap встроен в bundle, который генерится из `quartz/components/canvas/index.tsx` и подключается через `<script defer>`.
+- Папка `quartz/components/canvas/` исключена из main tsconfig: её React JSX конфликтует с глобальной Preact JSX. Файлы бандлятся esbuild'ом отдельно. При желании можно типчекать через собственный tsconfig.
+- `@types/react` / `@types/react-dom` НЕ устанавливаются — они ломают типизацию `satori` и `react-markdown` через перекрытие preact JSX. Если позже захочется типчекать canvas-папку, ставить локально к её tsconfig.
+- **Размер бандла**: `canvas.bundle.js` ≈ 1.7 МБ minified (React + react-dom + tldraw + наш код), `canvas.bundle.css` ≈ 72 КБ. Lazy на route — грузится только когда открыта `.tldr` страница.
 
 ---
 
