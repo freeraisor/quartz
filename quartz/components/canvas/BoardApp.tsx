@@ -1,6 +1,18 @@
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 import { Tldraw, Editor, TLEditorSnapshot } from "tldraw"
 import "tldraw/tldraw.css"
+import { LayerPanel } from "./LayerPanel"
+import {
+  Layer,
+  VisibilityFlags,
+  buildLayerTree,
+  defaultVisibility,
+  effectiveVisibility,
+  hiddenShapeIds,
+  readLayers,
+  readVisibilityFromUrl,
+  writeVisibilityToUrl,
+} from "./layers"
 
 declare global {
   interface Window {
@@ -32,8 +44,30 @@ function navigate(href: string, external: boolean) {
   }
 }
 
+function initialVisibility(snapshot: BoardAppProps["snapshot"], layers: Layer[]): VisibilityFlags {
+  if (!snapshot) return {}
+  if (typeof window === "undefined") return defaultVisibility(layers)
+  return readVisibilityFromUrl(layers, window.location.hash)
+}
+
 export function BoardApp({ snapshot, mode }: BoardAppProps) {
   const [editor, setEditor] = useState<Editor | null>(null)
+
+  const layers = useMemo(() => (snapshot ? readLayers(snapshot as never) : []), [snapshot])
+  const tree = useMemo(() => buildLayerTree(layers), [layers])
+  const [flags, setFlags] = useState<VisibilityFlags>(() => initialVisibility(snapshot, layers))
+
+  // Re-seed flags if the snapshot's layer set changes (e.g. SPA nav between
+  // canvas pages remounts this component with new props).
+  useEffect(() => {
+    setFlags(initialVisibility(snapshot, layers))
+  }, [snapshot, layers])
+
+  const effective = useMemo(() => effectiveVisibility(layers, flags), [layers, flags])
+  const hiddenIds = useMemo(
+    () => (snapshot ? hiddenShapeIds(snapshot as never, effective) : []),
+    [snapshot, effective],
+  )
 
   const handleMount = useCallback(
     (instance: Editor) => {
@@ -46,6 +80,7 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     [mode],
   )
 
+  // Click-to-navigate on shapes with resolved meta.linkHref.
   useEffect(() => {
     if (!editor) return
     const container = editor.getContainer()
@@ -61,7 +96,6 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
 
     function onPointerUp(e: PointerEvent) {
       if (mode !== "view") return
-      // Ignore non-primary buttons; tldraw uses pointer-up to commit interactions.
       if (e.button !== 0) return
       const link = getLinkForPoint(e.clientX, e.clientY)
       if (!link?.linkHref) return
@@ -72,8 +106,6 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
 
     function onPointerMove(e: PointerEvent) {
       const link = getLinkForPoint(e.clientX, e.clientY)
-      // Use a data attribute so we can style the cursor from CSS without
-      // racing tldraw's own cursor management.
       container.dataset.canvasHover = link?.linkHref ? "link" : ""
     }
 
@@ -86,9 +118,51 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     }
   }, [editor, mode])
 
+  // Hide invisible-layer shapes via a scoped <style> injected into the tldraw
+  // container. tldraw renders each shape inside an SVG group carrying
+  // `data-shape-id="<shape:id>"`. Driving visibility from CSS keeps the store
+  // intact (cheap toggles, no destructive mutation, no risk to bindings).
+  useEffect(() => {
+    if (!editor) return
+    const container = editor.getContainer()
+    if (!container) return
+    let style = container.querySelector("style[data-canvas-hidden]") as HTMLStyleElement | null
+    if (!style) {
+      style = document.createElement("style")
+      style.setAttribute("data-canvas-hidden", "")
+      container.appendChild(style)
+    }
+    if (hiddenIds.length === 0) {
+      style.textContent = ""
+    } else {
+      const selectors = hiddenIds.map((id) => `[data-shape-id="${CSS.escape(id)}"]`).join(",")
+      style.textContent = `${selectors} { display: none !important; }`
+    }
+    return () => {
+      style?.remove()
+    }
+  }, [editor, hiddenIds])
+
+  // Sync the URL hash so the current visibility can be shared.
+  useEffect(() => {
+    if (mode !== "view") return
+    if (layers.length === 0) return
+    const newHash = writeVisibilityToUrl(layers, flags)
+    const current = window.location.hash
+    if (current !== newHash && !(current === "" && newHash === "")) {
+      const url = window.location.pathname + window.location.search + newHash
+      window.history.replaceState(null, "", url)
+    }
+  }, [layers, flags, mode])
+
+  const handleToggle = useCallback((id: string) => {
+    setFlags((prev) => ({ ...prev, [id]: !prev[id] }))
+  }, [])
+
   return (
     <div className="board-app" style={{ position: "absolute", inset: 0 }}>
       <Tldraw snapshot={snapshot} onMount={handleMount} hideUi={mode === "view"} />
+      <LayerPanel tree={tree} flags={flags} effective={effective} onToggle={handleToggle} />
     </div>
   )
 }

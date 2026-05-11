@@ -29,3 +29,120 @@
 [data-canvas-hover="link"] {
   cursor: pointer;
 }
+
+.canvas-layer-panel {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 100;
+  max-width: 18rem;
+  max-height: calc(100% - 1.5rem);
+  overflow: auto;
+  padding: 0.5rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  font-size: 0.85rem;
+  color: var(--dark);
+
+  &[data-open="false"] {
+    padding: 0.25rem 0.5rem;
+  }
+}
+
+.canvas-layer-panel-toggle {
+  display: block;
+  width: 100%;
+  padding: 0.25rem 0;
+  background: none;
+  border: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+
+  &:hover {
+    color: var(--secondary);
+  }
+}
+
+.canvas-layer-tree,
+.canvas-layer-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.canvas-layer-tree {
+  margin-top: 0.25rem;
+}
+
+.canvas-layer-row-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0;
+  line-height: 1.2;
+
+  &.is-hidden .canvas-layer-name {
+    opacity: 0.5;
+    text-decoration: line-through dotted;
+  }
+}
+
+.canvas-layer-toggle,
+.canvas-layer-toggle-spacer {
+  flex: 0 0 1rem;
+  width: 1rem;
+  height: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+}
+
+.canvas-layer-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--gray);
+  padding: 0;
+
+  &:hover {
+    color: var(--secondary);
+  }
+}
+
+.canvas-layer-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  cursor: pointer;
+  flex: 1 1 auto;
+  min-width: 0;
+
+  input[type="checkbox"] {
+    cursor: pointer;
+    margin: 0;
+  }
+}
+
+.canvas-layer-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-layer-dm {
+  flex: 0 0 auto;
+  padding: 0 0.35rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 3px;
+  background: var(--secondary);
+  color: var(--light);
+}
