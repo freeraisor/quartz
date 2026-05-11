@@ -132,6 +132,21 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     [isEdit],
   )
 
+  // Mirror Quartz's saved-theme into tldraw's color scheme. Quartz dispatches
+  // a `themechange` event on the document whenever the user flips the toggle.
+  useEffect(() => {
+    if (!editor) return
+    function readScheme(): "dark" | "light" {
+      return document.documentElement.getAttribute("saved-theme") === "dark" ? "dark" : "light"
+    }
+    function apply() {
+      editor!.user.updateUserPreferences({ colorScheme: readScheme() })
+    }
+    apply()
+    document.addEventListener("themechange", apply)
+    return () => document.removeEventListener("themechange", apply)
+  }, [editor])
+
   // Apply / clear camera constraints whenever the active map bounds change.
   useEffect(() => {
     if (!editor) return
@@ -450,6 +465,23 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
       setSaving(false)
     }
   }
+
+  // Track the latest `save` in a ref so the Ctrl/Cmd+S hotkey can call it
+  // without re-binding the keydown listener on every render.
+  const saveRef = useRef<() => Promise<void>>(() => Promise.resolve())
+  saveRef.current = save
+
+  useEffect(() => {
+    if (!isEdit) return
+    function onKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === "s") {
+        e.preventDefault()
+        saveRef.current()
+      }
+    }
+    document.addEventListener("keydown", onKeyDown)
+    return () => document.removeEventListener("keydown", onKeyDown)
+  }, [isEdit])
 
   // Read shape meta for the selection panel. We use editorTick to invalidate
   // the memo whenever the store changes.
