@@ -1,0 +1,623 @@
+.canvas-page {
+  position: relative;
+  width: 100%;
+  height: calc(100vh - 8rem);
+  min-height: 32rem;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 1px solid var(--lightgray);
+  border-radius: 8px;
+  background: var(--light);
+}
+
+#canvas-root {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.canvas-missing {
+  padding: 2rem;
+  color: var(--gray);
+  font-style: italic;
+}
+
+// When hovering a shape that carries a wikilink, BoardApp sets
+// data-canvas-hover="link" on the tldraw container. Override the cursor.
+[data-canvas-hover="link"] {
+  cursor: pointer;
+}
+
+// ── Toolbar (edit mode) ─────────────────────────────────────────────────────
+
+.canvas-toolbar {
+  position: absolute;
+  top: 0.75rem;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 110;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  font-size: 0.85rem;
+  color: var(--dark);
+
+  button {
+    padding: 0.25rem 0.6rem;
+    font: inherit;
+    font-size: 0.85rem;
+    color: var(--dark);
+    background: var(--lightgray);
+    border: 1px solid var(--gray);
+    border-radius: 4px;
+    cursor: pointer;
+
+    &:hover:not(:disabled) {
+      border-color: var(--secondary);
+    }
+    &:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    &.primary {
+      background: var(--secondary);
+      color: var(--light);
+      border-color: var(--secondary);
+    }
+  }
+}
+
+.canvas-toolbar-dirty {
+  color: var(--secondary);
+  font-weight: 600;
+}
+
+.canvas-toolbar-status {
+  color: var(--gray);
+  font-style: italic;
+  max-width: 24rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+// ── Layer panel ─────────────────────────────────────────────────────────────
+
+.canvas-layer-panel {
+  position: absolute;
+  top: 0.75rem;
+  right: 0.75rem;
+  z-index: 100;
+  max-width: 22rem;
+  max-height: calc(100% - 1.5rem);
+  overflow: auto;
+  padding: 0.5rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  font-size: 0.85rem;
+  color: var(--dark);
+
+  &[data-open="false"] {
+    padding: 0.25rem 0.5rem;
+  }
+}
+
+.canvas-layer-panel-toggle {
+  display: block;
+  width: 100%;
+  padding: 0.25rem 0;
+  background: none;
+  border: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+
+  &:hover {
+    color: var(--secondary);
+  }
+}
+
+.canvas-layer-tree,
+.canvas-layer-children {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.canvas-layer-tree {
+  margin-top: 0.25rem;
+}
+
+.canvas-layer-empty {
+  margin: 0.5rem 0;
+  color: var(--gray);
+  font-style: italic;
+  text-align: center;
+}
+
+.canvas-layer-row-inner {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0;
+  line-height: 1.2;
+  border: 1px solid transparent;
+  border-radius: 3px;
+
+  &.is-hidden .canvas-layer-name {
+    opacity: 0.5;
+    text-decoration: line-through dotted;
+  }
+
+  &.is-drop-target {
+    border-color: var(--secondary);
+    background: var(--highlight);
+  }
+}
+
+.canvas-layer-toggle,
+.canvas-layer-toggle-spacer {
+  flex: 0 0 1rem;
+  width: 1rem;
+  height: 1rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.7rem;
+}
+
+.canvas-layer-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: var(--gray);
+  padding: 0;
+
+  &:hover {
+    color: var(--secondary);
+  }
+}
+
+.canvas-layer-checkbox {
+  flex: 0 0 auto;
+  cursor: pointer;
+  margin: 0;
+}
+
+.canvas-layer-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: default;
+
+  .canvas-layer-panel[data-mode="edit"] & {
+    cursor: text;
+  }
+}
+
+.canvas-layer-rename {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  border: 1px solid var(--secondary);
+  border-radius: 3px;
+  font: inherit;
+  color: inherit;
+  background: var(--light);
+}
+
+.canvas-layer-dm {
+  flex: 0 0 auto;
+  padding: 0 0.35rem;
+  font-size: 0.65rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  border-radius: 3px;
+  background: var(--secondary);
+  color: var(--light);
+}
+
+.canvas-layer-actions {
+  flex: 0 0 auto;
+  display: inline-flex;
+  gap: 0.1rem;
+  opacity: 0.4;
+  transition: opacity 120ms ease;
+
+  .canvas-layer-row-inner:hover &,
+  &:focus-within {
+    opacity: 1;
+  }
+}
+
+.canvas-layer-action {
+  width: 1.4rem;
+  height: 1.4rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.8rem;
+  color: var(--gray);
+  border-radius: 3px;
+
+  &:hover {
+    background: var(--lightgray);
+    color: var(--dark);
+  }
+  &.danger:hover {
+    color: #b94a48;
+  }
+}
+
+.canvas-layer-settings {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0.25rem 0 0.5rem;
+  padding: 0.35rem 0.5rem;
+  background: var(--highlight);
+  border-radius: 3px;
+  font-size: 0.8rem;
+
+  label {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    cursor: pointer;
+  }
+}
+
+.canvas-layer-add {
+  display: block;
+  width: 100%;
+  margin-top: 0.5rem;
+  padding: 0.35rem;
+  background: var(--lightgray);
+  border: 1px dashed var(--gray);
+  border-radius: 4px;
+  cursor: pointer;
+  font: inherit;
+  color: var(--dark);
+
+  &:hover {
+    border-color: var(--secondary);
+    color: var(--secondary);
+  }
+}
+
+// ── Selection panel (edit mode) ─────────────────────────────────────────────
+
+.canvas-selection-panel {
+  position: absolute;
+  left: 0.75rem;
+  bottom: 0.75rem;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  max-width: 24rem;
+  padding: 0.5rem 0.75rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  font-size: 0.85rem;
+  color: var(--dark);
+}
+
+.canvas-selection-header {
+  font-weight: 600;
+  color: var(--secondary);
+}
+
+.canvas-selection-row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+
+  button,
+  select {
+    padding: 0.15rem 0.5rem;
+    font: inherit;
+    font-size: 0.8rem;
+    border: 1px solid var(--gray);
+    border-radius: 3px;
+    background: var(--lightgray);
+    color: inherit;
+    cursor: pointer;
+  }
+
+  select {
+    background: var(--light);
+  }
+}
+
+.canvas-selection-label {
+  flex: 0 0 3rem;
+  color: var(--gray);
+}
+
+.canvas-selection-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--codeFont), monospace;
+  font-size: 0.8rem;
+}
+
+// ── Map mode ────────────────────────────────────────────────────────────────
+
+.canvas-map-background {
+  // Sits behind the tldraw canvas. The transform is applied inline so it
+  // tracks the camera. We just need to make sure it doesn't capture events
+  // and stays visually flat.
+  z-index: 0;
+  will-change: transform;
+}
+
+// tldraw's own canvas needs to be above the background image so that grid
+// lines (if any) and shapes paint on top. The editor root has
+// `.tl-container` deep inside; setting z-index on a sibling div is enough.
+.board-app > .tl-container,
+.board-app .tl-container {
+  position: relative;
+  z-index: 1;
+}
+
+.canvas-map-scale {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.35rem 0.6rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  font-size: 0.75rem;
+  color: var(--dark);
+  user-select: none;
+  pointer-events: none;
+}
+
+.canvas-map-scale-bar {
+  height: 6px;
+  background: var(--dark);
+  border-left: 1px solid var(--dark);
+  border-right: 1px solid var(--dark);
+  background-clip: content-box;
+  padding: 2px 0;
+}
+
+.canvas-map-scale-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-map-panel {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 4rem;
+  z-index: 95;
+  max-width: 22rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  font-size: 0.85rem;
+  color: var(--dark);
+}
+
+.canvas-map-panel-toggle {
+  display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+
+  &:hover {
+    color: var(--secondary);
+  }
+}
+
+.canvas-map-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.canvas-map-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+
+  > span {
+    flex: 0 0 6rem;
+    color: var(--gray);
+  }
+
+  input[type="text"],
+  input[type="number"] {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0.2rem 0.4rem;
+    font: inherit;
+    color: var(--dark);
+    background: var(--light);
+    border: 1px solid var(--gray);
+    border-radius: 3px;
+
+    &:focus {
+      outline: none;
+      border-color: var(--secondary);
+    }
+  }
+
+  input[type="checkbox"] {
+    cursor: pointer;
+    margin: 0;
+  }
+}
+
+// ── LinkPicker modal ────────────────────────────────────────────────────────
+
+.canvas-linkpicker-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 8vh;
+  background: rgba(0, 0, 0, 0.35);
+}
+
+.canvas-linkpicker {
+  width: min(32rem, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 1rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.2);
+  color: var(--dark);
+}
+
+.canvas-linkpicker-row {
+  display: flex;
+  gap: 0.6rem;
+
+  label {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    gap: 0.2rem;
+    font-size: 0.8rem;
+    color: var(--gray);
+  }
+
+  input[type="text"] {
+    width: 100%;
+    padding: 0.4rem 0.5rem;
+    font: inherit;
+    color: var(--dark);
+    background: var(--light);
+    border: 1px solid var(--gray);
+    border-radius: 4px;
+
+    &:focus {
+      outline: none;
+      border-color: var(--secondary);
+    }
+  }
+}
+
+.canvas-linkpicker-hint {
+  font-style: italic;
+  color: var(--gray);
+}
+
+.canvas-linkpicker-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 auto;
+  min-height: 4rem;
+  max-height: 24rem;
+  overflow: auto;
+  border: 1px solid var(--lightgray);
+  border-radius: 4px;
+
+  li {
+    display: flex;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.35rem 0.6rem;
+    cursor: pointer;
+
+    &.is-active {
+      background: var(--highlight);
+    }
+  }
+}
+
+.canvas-linkpicker-empty {
+  color: var(--gray);
+  font-style: italic;
+  cursor: default !important;
+}
+
+.canvas-linkpicker-title {
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.canvas-linkpicker-slug {
+  flex: 0 0 auto;
+  font-family: var(--codeFont), monospace;
+  font-size: 0.75rem;
+  color: var(--gray);
+}
+
+.canvas-linkpicker-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.4rem;
+
+  button {
+    padding: 0.35rem 0.8rem;
+    font: inherit;
+    font-size: 0.85rem;
+    border: 1px solid var(--gray);
+    border-radius: 4px;
+    background: var(--lightgray);
+    color: var(--dark);
+    cursor: pointer;
+
+    &.primary {
+      background: var(--secondary);
+      color: var(--light);
+      border-color: var(--secondary);
+    }
+  }
+}
+
+.canvas-linkpicker-clear {
+  margin-right: auto;
+}

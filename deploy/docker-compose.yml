@@ -1,0 +1,30 @@
+# Single service: the static-site image with Caddy in front. Stateless apart
+# from the caddy_data volume holding the ACME certificates — losing it just
+# means Caddy re-issues from Let's Encrypt on next start (mind the rate limit
+# if you rebuild VPS often).
+
+services:
+  site:
+    image: quartz-canvas:latest
+    container_name: quartz-canvas
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    environment:
+      DOMAIN: ${DOMAIN:-:80}
+      ACME_EMAIL: ${ACME_EMAIL:-}
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost/"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  caddy_data:
+  caddy_config:

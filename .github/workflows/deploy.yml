@@ -1,0 +1,44 @@
+name: Deploy
+
+on:
+  # Run when this repo (the site) changes.
+  push:
+    branches: [v4, map-support]
+  # External trigger from the content repo. Send via:
+  #   curl -X POST -H "Authorization: token $TOKEN" \
+  #     -H "Accept: application/vnd.github+json" \
+  #     https://api.github.com/repos/<owner>/<this-repo>/dispatches \
+  #     -d '{"event_type": "content-updated"}'
+  repository_dispatch:
+    types: [content-updated]
+  # Manual trigger from the GitHub UI.
+  workflow_dispatch: {}
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Runs on the self-hosted runner installed by bootstrap.sh.
+    runs-on: [self-hosted, Linux, quartz]
+    timeout-minutes: 30
+    steps:
+      - name: Show trigger
+        run: |
+          echo "Event:  ${{ github.event_name }}"
+          echo "Ref:    ${{ github.ref }}"
+          echo "Actor:  ${{ github.actor }}"
+          if [[ "${{ github.event_name }}" == "repository_dispatch" ]]; then
+            echo "Type:   ${{ github.event.action }}"
+          fi
+
+      - name: Deploy
+        # bootstrap.sh leaves the live working tree at /opt/quartz-canvas/site
+        # with deploy.sh; the workflow's own checkout is throwaway so we don't
+        # depend on it. The runner user is in the docker group.
+        run: sudo -n /opt/quartz-canvas/site/deploy/scripts/deploy.sh
+
+      - name: Status
+        if: always()
+        run: /opt/quartz-canvas/site/deploy/scripts/manage.sh status || true
