@@ -23,3 +23,9 @@
   color: var(--gray);
   font-style: italic;
 }
+
+// When hovering a shape that carries a wikilink, BoardApp sets
+// data-canvas-hover="link" on the tldraw container. Override the cursor.
+[data-canvas-hover="link"] {
+  cursor: pointer;
+}

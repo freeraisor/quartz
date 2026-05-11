@@ -59,26 +59,41 @@
 
 ---
 
-## Фаза 2 · Wikilink-ссылки на ноты · `[ ] Ожидает`
+## Фаза 2 · Wikilink-ссылки на ноты · `[x] Готово`
 
 **Цель.** В `.tldr` любой шейп может иметь `meta.link = "[[Note Name]]"`. На сайте клик ведёт на ноту через SPA-навигацию. На стороне ноты — backlink «упоминается в борде X». В графе — ребро.
 
-**Что делаем.**
+**Что сделано.**
 
-1. В трансформере `canvas.ts`:
-   - парсинг `[[wikilink]]` (включая алиасы и якоря) из `meta.link` каждого шейпа
-   - резолв в quartz-slug — переиспользовать логику из `quartz/plugins/transformers/ofm.ts`
-   - дописать `<a href="...">` в hast-дерево синтетического `ProcessedContent`
-2. Стандартный `Links`-трансформер Quartz подхватит эти `<a>` → `Backlinks` и `Graph` заработают сами.
-3. На клиенте: tldraw-хэндлер `onShapeClick` (или `onPointerDown` по шейпу с link) — если `meta.link` есть, вызвать SPA-переход через тот же механизм, что использует Quartz (см. `spa.inline.ts`).
-4. Визуальный индикатор: шейпы со ссылкой получают cursor:pointer и подсветку при ховере.
+1. В `parseCanvas.ts`:
+   - регекс `[[target(#anchor)?(|alias)?]]` (та же грамматика, что в `ofm.ts`).
+   - резолв через `transformLink(slug, target, {strategy: "shortest", allSlugs})` — та же логика, что использует `CrawlLinks`.
+   - реконструкция `FullSlug` и `SimpleSlug` из получившегося относительного href (тот же `new URL(href, base)` трюк из `CrawlLinks`).
+   - детект внешних URL через `is-absolute-url`, детект broken — целевой `FullSlug` отсутствует в `ctx.allSlugs`.
+2. Для каждой ссылки:
+   - в `file.data.links` уходит `SimpleSlug` (только для внутренних не-broken) → стандартные Backlinks и Graph работают сами.
+   - в hast-дерево добавляется `<a>` с правильным классом (`internal` / `external` / `internal broken`) и `data-slug` — попадает в RSS richContent и потенциальный popover-фоллбэк.
+   - в `shape.meta` записываются `linkHref` (готовый относительный URL), `linkExternal`, `linkBroken` — клиент потребляет напрямую.
+3. На клиенте (`BoardApp.tsx`):
+   - `useEffect`-хук вешает `pointerup` и `pointermove` на контейнер tldraw.
+   - `pointerup` в view-режиме: `editor.getShapeAtPoint(...)` → если у шейпа есть `meta.linkHref`, гасит событие и вызывает `window.spaNavigate(URL)` для внутренних / `window.open(_, "_blank")` для внешних.
+   - `pointermove`: ставит `data-canvas-hover="link"` на контейнере при наведении на шейп со ссылкой.
+4. В `canvas.scss` правило `[data-canvas-hover="link"] { cursor: pointer; }` — визуальный индикатор кликабельности.
 
-**Definition of done.**
+**Definition of done — проверено.**
 
-- Клик на шейп с `meta.link` ведёт на ноту без перезагрузки (SPA).
-- В Backlinks-блоке целевой ноты появляется ссылка обратно на борд.
-- В графе борд связан с цитируемыми нотами рёбрами.
-- Сломанные wikilinks (несуществующая нота) подсвечиваются как broken (как в обычных нотах).
+- ✅ `file.data.links` для борды содержит резолвленные `SimpleSlug` целей.
+- ✅ Backlinks на целевой ноте показывают борд (`Test Canvas` появляется в `lore-page.html` рядом с `Home`).
+- ✅ Графовое ребро борд → нота присутствует (через `contentIndex.json`).
+- ✅ Broken-ссылки не попадают в `file.data.links`, но получают класс `broken` в hast и `meta.linkBroken=true` для клиента.
+- ✅ Внешние URL (`https://...`): `meta.linkExternal=true`, клиент открывает в новой вкладке.
+- ✅ `npm run check` чистый.
+
+**Заметки.**
+
+- Логика резолва зафиксирована точно по `CrawlLinks` (`quartz/plugins/transformers/links.ts`), включая URL-реконструкцию `FullSlug` через `new URL(href, "https://base.com/" + canvasSlug)`. Если в Quartz изменится стратегия резолва — нужно синхронно обновить здесь.
+- Клиент использует `pointerup` (а не `click`), потому что tldraw перехватывает `click` для своих жестов. Capture-фаза гарантирует, что мы успеем раньше tldraw.
+- Подсветка hover не пытается перебивать активный курсор tldraw (rect-select, dragging) — `data-canvas-hover` ставится только на основе `getShapeAtPoint`.
 
 ---
 
