@@ -1,0 +1,16 @@
+name: Notify site
+  on:
+    push:
+      branches: [main]
+  jobs:
+    trigger:
+      runs-on: ubuntu-latest
+      steps:
+        - env:
+            GH_TOKEN: ${{ secrets.SITE_DEPLOY_TOKEN }}
+          run: |
+            curl -fsSL -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              https://api.github.com/repos/freeraisor/quartz/dispatches \
+              -d '{"event_type":"content-updated"}'
