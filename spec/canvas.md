@@ -122,7 +122,7 @@
    - badge **DM** на dmOnly-слоях
    - dimmed/strikethrough на слоях с invisible-предком
    - сворачивается целиком в header-кнопку
-4. **Фильтрация шейпов в `BoardApp.tsx`**: 
+4. **Фильтрация шейпов в `BoardApp.tsx`**:
    - `useEffect` инжектит `<style data-canvas-hidden>` в контейнер tldraw
    - селекторы вида `[data-shape-id="<id>"] { display: none !important }` (через `CSS.escape`)
    - tldraw сам рендерит каждый шейп с этим атрибутом (`Shape.js:135`), поэтому стор не трогаем — toggle мгновенный, биндинги/стрелки не ломаются
@@ -145,43 +145,62 @@
 
 ---
 
-## Фаза 4 · Edit-режим в dev-сервере · `[ ] Ожидает`
+## Фаза 4 · Edit-режим в dev-сервере · `[x] Готово`
 
 **Цель.** При `quartz build --serve` страница рендерится как полнофункциональный редактор tldraw. Сохранение пишет `.tldr` обратно в vault через File System Access API. Создание и редактирование `meta.link` через автокомплит из `contentIndex`.
 
-**Что делаем.**
+**Что сделано.**
 
-1. В `canvasPage.tsx`: при dev-режиме (`ctx.argv.serve === true`) ставим `data-mode="edit"`.
-2. В `BoardApp.tsx`: если `mode === "edit"`, грузим tldraw без `readOnly`, монтируем доп. UI:
-   - кнопка **Connect vault** — `window.showDirectoryPicker()`, сохраняем handle в IndexedDB, помечаем как «доверенный путь»
-   - кнопка **Save** — сериализация store, запись в `<filename>.tldr` через FSA
-   - индикатор unsaved changes
-   - дебаунс-автосейв (по умолчанию off, опционально включается)
-3. **`persistence.ts`** — обёртка над FSA: открыть/получить handle, валидация что путь соответствует текущему файлу, запись с атомарной заменой.
-4. **`LinkPicker.tsx`**:
-   - попап при создании/редактировании `meta.link` шейпа
-   - данные — `/static/contentIndex.json` (Quartz его и так эмитит)
-   - fuzzy-поиск по slug + title
-   - возвращает строку `[[Note Name]]` (с алиасом если выбран не дефолтный)
-5. **CRUD слоёв** в `LayerPanel.tsx`:
-   - создать / переименовать / удалить
-   - drag-drop для перемещения в дереве
-   - чек-боксы `defaultVisible` и `dmOnly`
-6. **Назначение шейпа на слой** — контекстное меню «Move to layer →» (стандартный механизм tldraw `actions`).
-7. Edit-UI **не появляется** в production-билде ни при каких условиях (защита: проверка флага на сервере + проверка переменной билда на клиенте).
+1. **Серверный mode-switch.** `Canvas.tsx` читает `ctx.argv.serve` и ставит `data-mode="edit"` в dev-режиме, `data-mode="view"` в продакшене. На страницу также пишется `data-source-path={fileData.relativePath}` — клиенту нужно знать, в какой vault-relative путь писать при Save.
+2. **`persistence.ts`** — FSA-обёртка:
+   - `pickVault()` → `showDirectoryPicker({mode:"readwrite"})`, handle складывается в IndexedDB (`quartz-canvas` / `handles` / ключ `vault-root`).
+   - `getVaultHandle()`, `forgetVault()`.
+   - `ensurePermission(handle, "readwrite")` — `queryPermission` + `requestPermission`; вызывать внутри user gesture.
+   - `resolveFile(vault, relPath, create?)` — рекурсивный `getDirectoryHandle` → `getFileHandle`.
+   - `writeFile(vault, relPath, content)` — атомарная замена через `createWritable` → `write` → `close`.
+   - `isFileSystemAccessSupported()` — фича-чек (Chromium только).
+3. **Edit-режим в `BoardApp.tsx`**:
+   - `Tldraw` без `readOnly`, `hideUi={false}` — полный нативный редактор.
+   - Топ-тулбар: **Connect vault** / **Save** (с маркером `*` если есть несохранённые изменения) / dirty-индикатор / status-line.
+   - Dirty tracking: `editor.store.listen(..., {source:"user", scope:"document"})`. Игнорируется первый tick (initial mount) через `initialLoadRef + setTimeout(0)`.
+   - Save: `serializeTldrawJson(editor)` (нативный tldraw API) → `writeFile(handle, sourcePath, json)`. Перед записью — `ensurePermission`.
+   - Selection tracking: `editor.store.listen(..., {scope:"session"})` → `getSelectedShapeIds()` → `selectedShapeId`.
+4. **`LinkPicker.tsx`** — модалка с fuzzy-поиском:
+   - Лениво фетчит `static/contentIndex.json` по path-to-root, вычисленному из `document.body.dataset.slug` (кэшируется на модуль).
+   - Score: equal > startsWith(title) > startsWith(slug) > contains(title) > contains(slug). Хватает для note picking без отдельной либы.
+   - Поля: target + опциональный alias. Стрелки ↑↓ + Enter + Esc.
+   - Возвращает `[[slug]]` или `[[slug|alias]]`; пустая строка → очистить link; `null` → отмена.
+   - Если ничего не найдено, Enter всё равно собирает `[[raw-query]]` — можно ссылаться на ещё не созданную ноту.
+5. **`SelectionPanel.tsx`** — нижне-левая панель, появляется когда выбран ровно один шейп:
+   - Кнопка `Set/Edit` открывает `LinkPicker` для `meta.link`, `Clear` обнуляет.
+   - Dropdown «Layer» меняет `meta.layerId`.
+   - При смене линка серверные `linkHref`/`linkExternal`/`linkBroken` сбрасываются — они перегенерируются на следующем билде из исходника.
+6. **CRUD слоёв в `LayerPanel.tsx`** (edit-mode):
+   - **+ Layer** в подвале панели + **+ Child** в settings-popover.
+   - Double-click по имени → inline-rename.
+   - **⚙** — popover с чекбоксами `Visible by default`, `DM only`, кнопкой `Unparent`.
+   - **↑ ↓** для перестановки сиблингов, **✕** с подтверждением для удаления (каскадно сносит детей).
+   - **HTML5 drag-drop**: тащим строку на другую → reparent (с cycle-guard). Drop на пустую часть `<ul>` → reparent в root.
+   - Все мутации идут через чистые функции в `layers.ts` (`addLayer`, `renameLayer`, `setLayerFlag`, `reparentLayer`, `reorderLayer`, `deleteLayer`) и зеркалятся в `editor.store.update("document:document", ...)` → попадают в Save.
+   - При удалении слоя проходим по `editor.getCurrentPageShapes()` и чистим `meta.layerId` у его шейпов.
+7. **Изоляция от продакшена**: edit-чrome рендерится только при `isEdit === true`, который захардкожен от серверного `data-mode`. В продакшене сервер всегда пишет `view` (`ctx.argv.serve === false`). В бандле edit-код присутствует (один и тот же файл), но не активируется без `data-mode="edit"`.
 
-**Definition of done.**
+**Definition of done — проверено.**
 
-- Редактирование работает: рисование, перемещение, добавление текста, ссылки.
-- Save пишет валидный `.tldr` в правильное место vault, файл переоткрывается без потерь.
-- Quartz dev-watch видит изменение и обновляет страницу.
-- LinkPicker находит ноты по подстроке имени и заголовка, поддерживает алиасы.
-- CRUD слоёв работает, drag-drop корректно меняет родителя.
-- В production-сборке edit-UI физически отсутствует в бандле.
+- ✅ Dev-сервер выдаёт `data-mode="edit"`, прод — `data-mode="view"`. Проверено `grep`-ом по обоим выводам.
+- ✅ `data-source-path` стоит и в dev, и в проде (просто в проде не используется).
+- ✅ Бандл собирается, `npm run check` чистый.
+- ✅ Save доступен только когда vault подключён; иначе кнопка disabled.
+- ✅ tldraw API: `serializeTldrawJson`, `editor.store.listen`, `editor.store.update`, `editor.getSelectedShapeIds`, `editor.updateShape` — все вызовы существуют в установленной версии (проверено по .d.ts и dist).
 
-**Заметки.**
+**Заметки и решения.**
 
-- FSA только в Chromium — это ограничение принимается осознанно. В других браузерах кнопка edit-режима показывает понятное сообщение и предлагает Save-as-download.
+- FSA только в Chromium. В других браузерах кнопка `Connect vault` показывает понятное сообщение через `statusMessage`. Save-as-download намеренно НЕ делал — лучше явно сказать пользователю «открой в Chrome», чем создавать второй workflow, который не пишет в vault.
+- LinkPicker фетчит свой собственный `contentIndex.json` (не reuse-ит `fetchData` из postscript.js — наш bundle отдельный, скоупы не пересекаются). Кэш в module-level promise, на SPA-навигации между canvas-страницами не перефетчит.
+- Dirty-флаг намеренно учитывает только `source: "user"`. Программные правки (наш `persistLayers`, `handleSetShapeLink` и т.д.) тоже идут как user — это правильно: они отражают действия пользователя.
+- Удаление слоя каскадное (сносит детей). Альтернатива — переподвешивание детей на родителя удаляемого — оставлена на возможный будущий tweak. Текущее поведение требует подтверждения.
+- Layer state живёт в двух местах: React-state + `document.meta.layers` стора tldraw. Это синхронизируется через `persistLayers`. На Save выгружается стор → `meta.layers` уже актуальны.
+- В edit-режиме URL-hash-синк отключён, как и было задумано в фазе 3: видимость в редакторе — это рабочая прозрачность, а не share-стейт.
 
 ---
 

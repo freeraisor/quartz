@@ -1,18 +1,32 @@
-import { useCallback, useEffect, useMemo, useState } from "react"
-import { Tldraw, Editor, TLEditorSnapshot } from "tldraw"
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { Tldraw, Editor, TLEditorSnapshot, serializeTldrawJson } from "tldraw"
 import "tldraw/tldraw.css"
 import { LayerPanel } from "./LayerPanel"
+import { SelectionPanel } from "./SelectionPanel"
 import {
   Layer,
   VisibilityFlags,
+  addLayer,
   buildLayerTree,
   defaultVisibility,
+  deleteLayer,
   effectiveVisibility,
   hiddenShapeIds,
   readLayers,
   readVisibilityFromUrl,
+  renameLayer,
+  reorderLayer,
+  reparentLayer,
+  setLayerFlag,
   writeVisibilityToUrl,
 } from "./layers"
+import {
+  ensurePermission,
+  getVaultHandle,
+  isFileSystemAccessSupported,
+  pickVault,
+  writeFile,
+} from "./persistence"
 
 declare global {
   interface Window {
@@ -21,9 +35,11 @@ declare global {
 }
 
 interface ShapeLinkMeta {
+  link?: string
   linkHref?: string
   linkExternal?: boolean
   linkBroken?: boolean
+  layerId?: string
 }
 
 export interface BoardAppProps {
@@ -50,39 +66,67 @@ function initialVisibility(snapshot: BoardAppProps["snapshot"], layers: Layer[])
   return readVisibilityFromUrl(layers, window.location.hash)
 }
 
+function readSourcePath(): string {
+  if (typeof document === "undefined") return ""
+  return document.getElementById("canvas-root")?.dataset.sourcePath ?? ""
+}
+
 export function BoardApp({ snapshot, mode }: BoardAppProps) {
+  const isEdit = mode === "edit"
   const [editor, setEditor] = useState<Editor | null>(null)
 
-  const layers = useMemo(() => (snapshot ? readLayers(snapshot as never) : []), [snapshot])
+  const initialLayers = useMemo(() => (snapshot ? readLayers(snapshot as never) : []), [snapshot])
+  // In edit mode we own a local copy of the layer array and mirror it back to
+  // the tldraw document.meta. In view mode we just consult the snapshot.
+  const [layers, setLayers] = useState<Layer[]>(initialLayers)
+  useEffect(() => setLayers(initialLayers), [initialLayers])
+
   const tree = useMemo(() => buildLayerTree(layers), [layers])
   const [flags, setFlags] = useState<VisibilityFlags>(() => initialVisibility(snapshot, layers))
-
-  // Re-seed flags if the snapshot's layer set changes (e.g. SPA nav between
-  // canvas pages remounts this component with new props).
   useEffect(() => {
     setFlags(initialVisibility(snapshot, layers))
-  }, [snapshot, layers])
+    // intentionally reset whenever the *snapshot* changes (SPA nav); layer
+    // CRUD inside this session is captured separately below.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [snapshot])
+
+  // Keep flags in sync when layers change in edit mode (new layer → visible by
+  // default; deleted layer → drop its flag).
+  useEffect(() => {
+    setFlags((prev) => {
+      const next: VisibilityFlags = {}
+      for (const l of layers) next[l.id] = prev[l.id] ?? l.defaultVisible
+      return next
+    })
+  }, [layers])
 
   const effective = useMemo(() => effectiveVisibility(layers, flags), [layers, flags])
-  const hiddenIds = useMemo(
-    () => (snapshot ? hiddenShapeIds(snapshot as never, effective) : []),
-    [snapshot, effective],
-  )
+  // hiddenShapeIds uses the *snapshot* in view mode and the live editor store
+  // in edit mode, because the latter is the moving source of truth.
+  const [editorTick, setEditorTick] = useState(0)
+  const hiddenIds = useMemo(() => {
+    if (isEdit && editor) {
+      const snap = { records: editor.store.allRecords() }
+      return hiddenShapeIds(snap as never, effective)
+    }
+    if (snapshot) return hiddenShapeIds(snapshot as never, effective)
+    return []
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isEdit, editor, snapshot, effective, editorTick])
 
+  // ─── editor lifecycle ────────────────────────────────────────────────────
   const handleMount = useCallback(
     (instance: Editor) => {
-      if (mode === "view") {
-        instance.updateInstanceState({ isReadonly: true })
-      }
+      if (!isEdit) instance.updateInstanceState({ isReadonly: true })
       instance.zoomToFit({ animation: { duration: 0 } })
       setEditor(instance)
     },
-    [mode],
+    [isEdit],
   )
 
-  // Click-to-navigate on shapes with resolved meta.linkHref.
+  // ─── view-mode: click navigation ─────────────────────────────────────────
   useEffect(() => {
-    if (!editor) return
+    if (!editor || isEdit) return
     const container = editor.getContainer()
     if (!container) return
 
@@ -95,7 +139,6 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     }
 
     function onPointerUp(e: PointerEvent) {
-      if (mode !== "view") return
       if (e.button !== 0) return
       const link = getLinkForPoint(e.clientX, e.clientY)
       if (!link?.linkHref) return
@@ -116,12 +159,9 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
       container.removeEventListener("pointermove", onPointerMove)
       delete container.dataset.canvasHover
     }
-  }, [editor, mode])
+  }, [editor, isEdit])
 
-  // Hide invisible-layer shapes via a scoped <style> injected into the tldraw
-  // container. tldraw renders each shape inside an SVG group carrying
-  // `data-shape-id="<shape:id>"`. Driving visibility from CSS keeps the store
-  // intact (cheap toggles, no destructive mutation, no risk to bindings).
+  // ─── hide invisible-layer shapes via scoped CSS ──────────────────────────
   useEffect(() => {
     if (!editor) return
     const container = editor.getContainer()
@@ -143,9 +183,9 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     }
   }, [editor, hiddenIds])
 
-  // Sync the URL hash so the current visibility can be shared.
+  // ─── view-mode URL hash sync ─────────────────────────────────────────────
   useEffect(() => {
-    if (mode !== "view") return
+    if (isEdit) return
     if (layers.length === 0) return
     const newHash = writeVisibilityToUrl(layers, flags)
     const current = window.location.hash
@@ -153,16 +193,250 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
       const url = window.location.pathname + window.location.search + newHash
       window.history.replaceState(null, "", url)
     }
-  }, [layers, flags, mode])
+  }, [layers, flags, isEdit])
 
   const handleToggle = useCallback((id: string) => {
     setFlags((prev) => ({ ...prev, [id]: !prev[id] }))
   }, [])
 
+  // ─── edit-mode: selection, dirty, save ───────────────────────────────────
+  const [selectedShapeId, setSelectedShapeId] = useState<string | null>(null)
+  const [dirty, setDirty] = useState(false)
+  const [vaultConnected, setVaultConnected] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const initialLoadRef = useRef(true)
+
+  useEffect(() => {
+    if (!isEdit) return
+    if (!isFileSystemAccessSupported()) {
+      setStatusMessage(
+        "File System Access API isn't available — try Chrome/Edge to save back to the vault.",
+      )
+      return
+    }
+    getVaultHandle().then((h) => setVaultConnected(!!h))
+  }, [isEdit])
+
+  // Selection tracking
+  useEffect(() => {
+    if (!editor || !isEdit) return
+    function refresh() {
+      const ids = editor!.getSelectedShapeIds()
+      setSelectedShapeId(ids.length === 1 ? ids[0] : null)
+      setEditorTick((t) => t + 1)
+    }
+    refresh()
+    return editor.store.listen(refresh, { scope: "session" })
+  }, [editor, isEdit])
+
+  // Dirty tracking — only user-sourced document changes count. The initial
+  // mount fires a "remote" snapshot load which we explicitly ignore.
+  useEffect(() => {
+    if (!editor || !isEdit) return
+    initialLoadRef.current = true
+    const unsub = editor.store.listen(
+      () => {
+        if (initialLoadRef.current) return
+        setDirty(true)
+        setEditorTick((t) => t + 1)
+      },
+      { source: "user", scope: "document" },
+    )
+    // Wait a tick before arming dirty so the initial onMount + zoomToFit doesn't
+    // trip it. tldraw initial load completes synchronously after onMount.
+    const handle = window.setTimeout(() => {
+      initialLoadRef.current = false
+    }, 0)
+    return () => {
+      window.clearTimeout(handle)
+      unsub()
+    }
+  }, [editor, isEdit])
+
+  // Mirror layer state into the tldraw document.meta so saving captures it.
+  const persistLayers = useCallback(
+    (next: Layer[]) => {
+      setLayers(next)
+      if (!editor) return
+      editor.store.update("document:document" as never, (rec) => ({
+        ...(rec as { meta?: Record<string, unknown> }),
+        meta: { ...((rec as { meta?: Record<string, unknown> }).meta ?? {}), layers: next },
+      }))
+    },
+    [editor],
+  )
+
+  const handleAddLayer = useCallback(
+    (parentId: string | null) => persistLayers(addLayer(layers, "New layer", parentId)),
+    [layers, persistLayers],
+  )
+  const handleRename = useCallback(
+    (id: string, name: string) => persistLayers(renameLayer(layers, id, name)),
+    [layers, persistLayers],
+  )
+  const handleSetFlag = useCallback(
+    (id: string, key: "defaultVisible" | "dmOnly", value: boolean) =>
+      persistLayers(setLayerFlag(layers, id, key, value)),
+    [layers, persistLayers],
+  )
+  const handleReparent = useCallback(
+    (id: string, newParentId: string | null) =>
+      persistLayers(reparentLayer(layers, id, newParentId)),
+    [layers, persistLayers],
+  )
+  const handleReorder = useCallback(
+    (id: string, delta: number) => persistLayers(reorderLayer(layers, id, delta)),
+    [layers, persistLayers],
+  )
+  const handleDeleteLayer = useCallback(
+    (id: string) => {
+      const { layers: next, removed } = deleteLayer(layers, id)
+      persistLayers(next)
+      if (!editor) return
+      const updates: Array<{ id: string; type: string; meta: Record<string, unknown> }> = []
+      for (const shape of editor.getCurrentPageShapes()) {
+        const meta = (shape.meta ?? {}) as ShapeLinkMeta
+        if (meta.layerId && removed.has(meta.layerId)) {
+          const { layerId: _drop, ...rest } = meta
+          updates.push({ id: shape.id, type: shape.type, meta: rest })
+        }
+      }
+      if (updates.length > 0) editor.updateShapes(updates as never)
+    },
+    [layers, persistLayers, editor],
+  )
+
+  const handleSetShapeLink = useCallback(
+    (id: string, wikilink: string | null) => {
+      if (!editor) return
+      const shape = editor.getShape(id as never)
+      if (!shape) return
+      const meta = { ...((shape.meta ?? {}) as ShapeLinkMeta) }
+      if (wikilink) meta.link = wikilink
+      else delete meta.link
+      // Clear server-resolved fields — they'll be re-derived on next build.
+      delete meta.linkHref
+      delete meta.linkExternal
+      delete meta.linkBroken
+      editor.updateShape({ id: shape.id, type: shape.type, meta } as never)
+    },
+    [editor],
+  )
+  const handleSetShapeLayer = useCallback(
+    (id: string, layerId: string | null) => {
+      if (!editor) return
+      const shape = editor.getShape(id as never)
+      if (!shape) return
+      const meta = { ...((shape.meta ?? {}) as ShapeLinkMeta) }
+      if (layerId) meta.layerId = layerId
+      else delete meta.layerId
+      editor.updateShape({ id: shape.id, type: shape.type, meta } as never)
+    },
+    [editor],
+  )
+
+  async function connectVault() {
+    try {
+      await pickVault()
+      setVaultConnected(true)
+      setStatusMessage("Vault connected")
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      // user-cancelled DOMException isn't an error worth showing
+      if (!/aborted|user activation|denied/i.test(message)) {
+        setStatusMessage(`Connect failed: ${message}`)
+      }
+    }
+  }
+
+  async function save() {
+    if (!editor) return
+    setSaving(true)
+    setStatusMessage(null)
+    try {
+      const handle = await getVaultHandle()
+      if (!handle) {
+        setStatusMessage("Connect a vault first")
+        return
+      }
+      const perm = await ensurePermission(handle, "readwrite")
+      if (perm !== "granted") {
+        setStatusMessage("Vault permission denied")
+        return
+      }
+      const sourcePath = readSourcePath()
+      if (!sourcePath) {
+        setStatusMessage("No source-path on this page; can't determine target file")
+        return
+      }
+      const json = await serializeTldrawJson(editor)
+      await writeFile(handle, sourcePath, json)
+      setDirty(false)
+      setStatusMessage(`Saved ${sourcePath}`)
+    } catch (err) {
+      setStatusMessage(`Save failed: ${err instanceof Error ? err.message : String(err)}`)
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  // Read shape meta for the selection panel. We use editorTick to invalidate
+  // the memo whenever the store changes.
+  const selectedShapeMeta = useMemo<ShapeLinkMeta | null>(() => {
+    if (!editor || !selectedShapeId) return null
+    const shape = editor.getShape(selectedShapeId as never)
+    if (!shape) return null
+    return (shape.meta ?? {}) as ShapeLinkMeta
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [editor, selectedShapeId, editorTick])
+
   return (
     <div className="board-app" style={{ position: "absolute", inset: 0 }}>
-      <Tldraw snapshot={snapshot} onMount={handleMount} hideUi={mode === "view"} />
-      <LayerPanel tree={tree} flags={flags} effective={effective} onToggle={handleToggle} />
+      <Tldraw snapshot={snapshot} onMount={handleMount} hideUi={!isEdit} />
+
+      {isEdit && (
+        <div className="canvas-toolbar">
+          <button type="button" onClick={connectVault}>
+            {vaultConnected ? "✓ Vault" : "Connect vault"}
+          </button>
+          <button
+            type="button"
+            className="primary"
+            onClick={save}
+            disabled={saving || !vaultConnected}
+          >
+            {saving ? "Saving…" : dirty ? "Save *" : "Save"}
+          </button>
+          {dirty && <span className="canvas-toolbar-dirty">Unsaved</span>}
+          {statusMessage && <span className="canvas-toolbar-status">{statusMessage}</span>}
+        </div>
+      )}
+
+      <LayerPanel
+        mode={mode}
+        tree={tree}
+        flags={flags}
+        effective={effective}
+        onToggle={handleToggle}
+        onAddLayer={handleAddLayer}
+        onRename={handleRename}
+        onDelete={handleDeleteLayer}
+        onSetFlag={handleSetFlag}
+        onReparent={handleReparent}
+        onReorder={handleReorder}
+      />
+
+      {isEdit && (
+        <SelectionPanel
+          selectedShapeId={selectedShapeId}
+          shapeLink={selectedShapeMeta?.link ?? null}
+          shapeLayerId={selectedShapeMeta?.layerId ?? null}
+          layers={layers}
+          onSetLink={handleSetShapeLink}
+          onSetLayer={handleSetShapeLayer}
+        />
+      )}
     </div>
   )
 }

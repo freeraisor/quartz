@@ -182,3 +182,101 @@ export function hiddenShapeIds(snapshot: SnapshotLike, effective: VisibilityFlag
   }
   return hidden
 }
+
+// ─── edit-mode mutations ─────────────────────────────────────────────────────
+// Pure functions that return a new `Layer[]`. Callers decide when to persist.
+
+function nextOrder(layers: Layer[], parentId: string | null): number {
+  let max = -1
+  for (const l of layers) {
+    if (l.parentId === parentId && l.order > max) max = l.order
+  }
+  return max + 1
+}
+
+function genId(): string {
+  return "layer-" + Math.random().toString(36).slice(2, 10)
+}
+
+export function addLayer(layers: Layer[], name: string, parentId: string | null = null): Layer[] {
+  return [
+    ...layers,
+    {
+      id: genId(),
+      name: name || "New layer",
+      parentId,
+      defaultVisible: true,
+      dmOnly: false,
+      order: nextOrder(layers, parentId),
+    },
+  ]
+}
+
+export function renameLayer(layers: Layer[], id: string, name: string): Layer[] {
+  return layers.map((l) => (l.id === id ? { ...l, name } : l))
+}
+
+export function setLayerFlag(
+  layers: Layer[],
+  id: string,
+  key: "defaultVisible" | "dmOnly",
+  value: boolean,
+): Layer[] {
+  return layers.map((l) => (l.id === id ? { ...l, [key]: value } : l))
+}
+
+/** Returns the new layer array plus the set of ids removed (incl. descendants). */
+export function deleteLayer(
+  layers: Layer[],
+  id: string,
+): { layers: Layer[]; removed: Set<string> } {
+  const removed = new Set<string>([id])
+  let changed = true
+  while (changed) {
+    changed = false
+    for (const l of layers) {
+      if (l.parentId && removed.has(l.parentId) && !removed.has(l.id)) {
+        removed.add(l.id)
+        changed = true
+      }
+    }
+  }
+  return { layers: layers.filter((l) => !removed.has(l.id)), removed }
+}
+
+function isDescendant(layers: Layer[], maybeAncestor: string, candidate: string): boolean {
+  const byId = new Map(layers.map((l) => [l.id, l] as const))
+  let cursor: string | null = candidate
+  while (cursor) {
+    if (cursor === maybeAncestor) return true
+    cursor = byId.get(cursor)?.parentId ?? null
+  }
+  return false
+}
+
+/** Move `id` under `newParentId`. Refuses cycles. */
+export function reparentLayer(layers: Layer[], id: string, newParentId: string | null): Layer[] {
+  if (id === newParentId) return layers
+  if (newParentId && isDescendant(layers, id, newParentId)) return layers
+  return layers.map((l) =>
+    l.id === id ? { ...l, parentId: newParentId, order: nextOrder(layers, newParentId) } : l,
+  )
+}
+
+/** Swap sibling order with the neighbour `delta` positions away (e.g. -1 = up). */
+export function reorderLayer(layers: Layer[], id: string, delta: number): Layer[] {
+  const target = layers.find((l) => l.id === id)
+  if (!target) return layers
+  const siblings = layers
+    .filter((l) => l.parentId === target.parentId)
+    .sort((a, b) => a.order - b.order)
+  const idx = siblings.findIndex((l) => l.id === id)
+  const nextIdx = idx + delta
+  if (idx < 0 || nextIdx < 0 || nextIdx >= siblings.length) return layers
+  const swap = siblings[nextIdx]
+  return layers.map((l) => {
+    if (l.id === target.id) return { ...l, order: swap.order }
+    if (l.id === swap.id) return { ...l, order: target.order }
+    return l
+  })
+}
