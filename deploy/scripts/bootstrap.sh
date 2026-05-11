@@ -19,12 +19,24 @@
 #   sudo ./deploy/scripts/bootstrap.sh --runner-token <...>
 set -euo pipefail
 
-SCRIPT_DIR=$(cd -- "$(dirname -- "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
-if [[ -f "$SCRIPT_DIR/lib.sh" ]]; then
+# When invoked via `curl ... | sudo bash -s -- ...`, the script reads from
+# stdin and BASH_SOURCE is empty. Fall back to inline helpers in that case;
+# when the script is a file on disk next to lib.sh we source the real lib.
+__qc_src=${BASH_SOURCE[0]:-}
+if [[ -n "$__qc_src" ]]; then
+  SCRIPT_DIR=$(cd -- "$(dirname -- "$(readlink -f "$__qc_src")")" && pwd)
+else
+  SCRIPT_DIR=""
+fi
+unset __qc_src
+
+if [[ -n "$SCRIPT_DIR" && -f "$SCRIPT_DIR/lib.sh" ]]; then
   # shellcheck source=./lib.sh
   source "$SCRIPT_DIR/lib.sh"
 else
-  echo "lib.sh not next to bootstrap.sh — running standalone."
+  # Piped via curl | bash: lib.sh isn't on disk yet. Use minimal inline
+  # helpers; the proper ones will be available next time you run anything
+  # from /opt/quartz-canvas/site/deploy/scripts/.
   banner() { printf '\n=== %s ===\n' "$1"; }
   step()   { printf '\n▸ %s\n' "$1"; }
   ok()     { printf '  ✓ %s\n' "$1"; }
