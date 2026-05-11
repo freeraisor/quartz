@@ -28,6 +28,9 @@ import {
   writeFile,
 } from "./persistence"
 import { gcOrphanAssets, registerVaultAssetHandler } from "./assetHandler"
+import { MapBackground, MapScale } from "./MapBackground"
+import { MapPanel } from "./MapPanel"
+import { MapConfig, readMap } from "./map"
 
 declare global {
   interface Window {
@@ -82,6 +85,10 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
   const [layers, setLayers] = useState<Layer[]>(initialLayers)
   useEffect(() => setLayers(initialLayers), [initialLayers])
 
+  const initialMap = useMemo(() => readMap(snapshot as never), [snapshot])
+  const [map, setMap] = useState<MapConfig | null>(initialMap)
+  useEffect(() => setMap(initialMap), [initialMap])
+
   const tree = useMemo(() => buildLayerTree(layers), [layers])
   const [flags, setFlags] = useState<VisibilityFlags>(() => initialVisibility(snapshot, layers))
   useEffect(() => {
@@ -124,6 +131,25 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     },
     [isEdit],
   )
+
+  // Apply / clear camera constraints whenever the active map bounds change.
+  useEffect(() => {
+    if (!editor) return
+    if (map?.bounds) {
+      editor.setCameraOptions({
+        constraints: {
+          bounds: { x: 0, y: 0, w: map.bounds.width, h: map.bounds.height },
+          padding: { x: 32, y: 32 },
+          origin: { x: 0.5, y: 0.5 },
+          initialZoom: "fit-min-100",
+          baseZoom: "default",
+          behavior: "contain",
+        },
+      })
+    } else {
+      editor.setCameraOptions({ constraints: undefined })
+    }
+  }, [editor, map?.bounds?.width, map?.bounds?.height, map?.bounds])
 
   // ─── view-mode: click navigation ─────────────────────────────────────────
   useEffect(() => {
@@ -285,6 +311,21 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     [editor],
   )
 
+  const persistMap = useCallback(
+    (next: MapConfig | null) => {
+      setMap(next)
+      if (!editor) return
+      editor.store.update("document:document" as never, (rec) => {
+        const r = rec as { meta?: Record<string, unknown> }
+        const meta = { ...(r.meta ?? {}) }
+        if (next) meta.map = next
+        else delete meta.map
+        return { ...r, meta }
+      })
+    },
+    [editor],
+  )
+
   const handleAddLayer = useCallback(
     (parentId: string | null) => persistLayers(addLayer(layers, "New layer", parentId)),
     [layers, persistLayers],
@@ -424,6 +465,9 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
     <div className="board-app" style={{ position: "absolute", inset: 0 }}>
       <Tldraw snapshot={snapshot} onMount={handleMount} hideUi={!isEdit} />
 
+      {map && <MapBackground editor={editor} map={map} />}
+      {map?.scale && <MapScale editor={editor} map={map} />}
+
       {isEdit && (
         <div className="canvas-toolbar">
           <button type="button" onClick={connectVault}>
@@ -455,6 +499,8 @@ export function BoardApp({ snapshot, mode }: BoardAppProps) {
         onReparent={handleReparent}
         onReorder={handleReorder}
       />
+
+      {isEdit && <MapPanel map={map} onChange={persistMap} />}
 
       {isEdit && (
         <SelectionPanel

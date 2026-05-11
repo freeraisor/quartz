@@ -366,6 +366,130 @@
   font-size: 0.8rem;
 }
 
+// ── Map mode ────────────────────────────────────────────────────────────────
+
+.canvas-map-background {
+  // Sits behind the tldraw canvas. The transform is applied inline so it
+  // tracks the camera. We just need to make sure it doesn't capture events
+  // and stays visually flat.
+  z-index: 0;
+  will-change: transform;
+}
+
+// tldraw's own canvas needs to be above the background image so that grid
+// lines (if any) and shapes paint on top. The editor root has
+// `.tl-container` deep inside; setting z-index on a sibling div is enough.
+.board-app > .tl-container,
+.board-app .tl-container {
+  position: relative;
+  z-index: 1;
+}
+
+.canvas-map-scale {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 90;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  padding: 0.35rem 0.6rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 4px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.08);
+  font-size: 0.75rem;
+  color: var(--dark);
+  user-select: none;
+  pointer-events: none;
+}
+
+.canvas-map-scale-bar {
+  height: 6px;
+  background: var(--dark);
+  border-left: 1px solid var(--dark);
+  border-right: 1px solid var(--dark);
+  background-clip: content-box;
+  padding: 2px 0;
+}
+
+.canvas-map-scale-label {
+  font-variant-numeric: tabular-nums;
+}
+
+.canvas-map-panel {
+  position: absolute;
+  right: 0.75rem;
+  bottom: 4rem;
+  z-index: 95;
+  max-width: 22rem;
+  padding: 0.4rem 0.6rem;
+  background: var(--light);
+  border: 1px solid var(--lightgray);
+  border-radius: 6px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.08);
+  font-size: 0.85rem;
+  color: var(--dark);
+}
+
+.canvas-map-panel-toggle {
+  display: block;
+  width: 100%;
+  background: none;
+  border: none;
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+
+  &:hover {
+    color: var(--secondary);
+  }
+}
+
+.canvas-map-panel-body {
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+  margin-top: 0.4rem;
+}
+
+.canvas-map-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+
+  > span {
+    flex: 0 0 6rem;
+    color: var(--gray);
+  }
+
+  input[type="text"],
+  input[type="number"] {
+    flex: 1 1 auto;
+    min-width: 0;
+    padding: 0.2rem 0.4rem;
+    font: inherit;
+    color: var(--dark);
+    background: var(--light);
+    border: 1px solid var(--gray);
+    border-radius: 3px;
+
+    &:focus {
+      outline: none;
+      border-color: var(--secondary);
+    }
+  }
+
+  input[type="checkbox"] {
+    cursor: pointer;
+    margin: 0;
+  }
+}
+
 // ── LinkPicker modal ────────────────────────────────────────────────────────
 
 .canvas-linkpicker-backdrop {

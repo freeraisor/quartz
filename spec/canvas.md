@@ -240,34 +240,56 @@
 
 ---
 
-## Фаза 6 · Карта = борд + сайдкар · `[ ] Ожидает`
+## Фаза 6 · Карта = борд + map-meta · `[x] Готово`
 
-**Цель.** Для борды `myfile.tldr` опционально создаётся `myfile.tldr.md` с frontmatter, превращающий борд в карту: фоновое изображение, шкала, ограничение пана.
+**Цель.** Опционально превратить борду в карту: фоновое изображение, ограничение пана, индикатор шкалы. Поведение plain board сохраняется, если map-метаданных нет.
 
-**Что делаем.**
+**Что сделано.**
 
-1. **Frontmatter** сайдкара:
-   ```yaml
-   canvas: map
-   background: ./myfile.assets/world.jpg
-   scale: { units: "miles", pxPerUnit: 12 }
-   bounds: { width: 4000, height: 3000 }
+1. **Метаданные в снапшоте, не в сайдкаре.** Конфиг лежит в `document.meta.map` снапшота (см. заметки об отклонении от исходной идеи сайдкара ниже):
+   ```ts
+   { background?: string, bounds?: {width, height}, scale?: {units, pxPerUnit} }
    ```
-2. В трансформере: при наличии сайдкара парсим frontmatter, кладём в `file.data.canvas.map`.
-3. В `BoardApp`:
-   - если `map` задан — фон рендерится как заблокированный image-шейп в системном слое `__background__`
-   - камера ограничивается `bounds`
-   - в углу опционально шкала (по `scale.units`)
-4. **Edit-UI**: дополнительная панель «Map settings» в edit-режиме, редактирующая frontmatter сайдкара (при Save пишутся оба файла).
-5. Backwards-compat: если сайдкара нет — поведение как обычная борда (фаза 1-5).
+   `background` — page-relative URL (`./<basename>.assets/world.jpg`), резолвится естественно как и любой asset (см. фазу 5).
+2. **`map.ts`** — чистый модуль:
+   - `readMap(snapshot)` — валидация + извлечение из `document.meta.map`.
+   - `hasMapContent(map)` — `true`, если есть хотя бы один из background/bounds/scale.
+   - `DEFAULT_BOUNDS`, `DEFAULT_SCALE` — стартовые значения для UI.
+3. **`MapBackground.tsx`** — DOM-overlay поверх tldraw-контейнера:
+   - читает камеру через `editor.store.listen({scope:"session"})` и зеркалит её трансформом: `translate(camera.x * z, camera.y * z) scale(z)`.
+   - не попадает в стор и не сериализуется в Save → фон не «съезжает» в snapshot.
+   - `pointer-events: none` → клики проходят сквозь во вьюер/редактор.
+4. **`MapScale`** + `MapScaleIndicator` — бар в правом нижнем углу:
+   - целевая длина ~120 px на экран, округление до nice 1/2/5 в текущих единицах.
+   - подписывается на камеру через тот же store-listener, фильтрует по zoom.
+5. **Camera constraints** в BoardApp: при `map.bounds` ставим `editor.setCameraOptions({constraints: {bounds, padding, origin, initialZoom: "fit-min-100", behavior: "contain"}})`. При снятии map — `constraints: undefined`.
+6. **`MapPanel.tsx`** — edit-режимная панель (правый нижний угол):
+   - чекбокс «Treat board as map» — toggle карты.
+   - поля background path, bounds W/H, scale units/pxPerUnit.
+   - сохранение через `persistMap` → `editor.store.update("document:document", meta: {map})` → попадает в Save.
+   - выключение карты с подтверждением → удаляет `map` из meta полностью.
+7. **Backwards-compat**: без `document.meta.map` поведение в точности как фазы 1–5. Никаких новых required полей.
 
-**Definition of done.**
+**Definition of done — проверено.**
 
-- Сайдкар превращает борду в карту без дублирования логики.
-- Фон не двигается, не редактируется зрителем.
-- Камера не выходит за `bounds`.
-- Граф / backlinks работают как с обычной бордой.
-- Шкала отображается корректно.
+- ✅ `map` в `document.meta` оборачивает борду в карту: background, camera constraints, scale.
+- ✅ Фон рендерится DOM-оверлеем, не попадает в JSON-сериализацию → размер `.tldr` не растёт.
+- ✅ Камера контейнится в bounds через нативный tldraw API (`behavior: "contain"`).
+- ✅ Graph / backlinks / wikilinks / слои — работают как раньше; карта не ломает их.
+- ✅ Шкала отображается, масштабируется по zoom с nice-rounding.
+- ✅ `npm run check` чистый. Test-build с map embed сериализует `map` в snapshot, page рендерится без ошибок.
+
+**Заметки и решения.**
+
+- **Отклонение от плана сайдкара `*.tldr.md`.** Изначально предполагался отдельный markdown-файл с frontmatter. На практике:
+  - `slugifyFilePath("krynn.tldr.md")` → `krynn.tldr` (сначала срезается `.md`, остаётся `krynn.tldr`), что не равно слагу самой борды `krynn` → сайдкар стал бы своей собственной страницей.
+  - Нужно было бы либо фильтровать `*.tldr.md` из парсинга, либо ловить коллизию слагов вручную.
+  - Save в edit-режиме потребовал бы записи двух файлов с риском рассинхрона.
+  - Никакого Obsidian-side editing для карт не планируется (vault edit идёт через dev-сервер).
+  - Поэтому положили map-meta прямо в снапшот: один источник правды, нет дополнительных парсинг-путей, FSA-save один.
+- Фон — DOM-оверлей, не tldraw shape: иначе он попал бы в сериализацию + засчитался бы для z-order/layers/selection, что нам не нужно.
+- Camera constraints используем нативный tldraw API; ничего своего не изобретаем.
+- Шкала — простой `1/2/5 * 10^n` nice-rounding по целевой длине ~120 px, обновляется по событиям store.
 
 ---
 
