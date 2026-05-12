@@ -13,8 +13,10 @@ services:
       - "443:443"
       - "443:443/udp" # HTTP/3
     environment:
+      # Defaults arrive non-empty so Caddyfile parses cleanly even without
+      # a .env / when going HTTP-only.
       DOMAIN: ${DOMAIN:-:80}
-      ACME_EMAIL: ${ACME_EMAIL:-}
+      ACME_EMAIL: ${ACME_EMAIL:-noreply@example.invalid}
     volumes:
       - caddy_data:/data
       - caddy_config:/config

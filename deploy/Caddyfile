@@ -2,15 +2,16 @@
 # {$DOMAIN} resolves to a real hostname; for local / IP-only setups set
 # DOMAIN=:80 and Caddy will just serve plain HTTP.
 
+# Caddyfile's env-substitution `{$VAR}` has no default-value syntax; the
+# defaults are wired in docker-compose.yml so ACME_EMAIL / DOMAIN always
+# arrive non-empty. Email is only used by Caddy when issuing real ACME
+# certs (i.e. when DOMAIN is a real hostname).
+
 {
-	# ACME email. Only used when issuing real certs (i.e. when DOMAIN is a
-	# real hostname). The placeholder default keeps the directive parseable
-	# when ACME_EMAIL is unset; Caddy never contacts the address in HTTP-only
-	# mode.
-	email {$ACME_EMAIL:noreply@example.invalid}
+	email {$ACME_EMAIL}
 }
 
-{$DOMAIN::80} {
+{$DOMAIN} {
 	root * /srv
 	encode gzip zstd
 	file_server
