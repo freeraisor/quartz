@@ -3,9 +3,11 @@
 # DOMAIN=:80 and Caddy will just serve plain HTTP.
 
 {
-	# ACME email comes from the environment so the same image can be reused
-	# across deployments. Empty string is fine for non-HTTPS modes.
-	email {$ACME_EMAIL:""}
+	# ACME email. Only used when issuing real certs (i.e. when DOMAIN is a
+	# real hostname). The placeholder default keeps the directive parseable
+	# when ACME_EMAIL is unset; Caddy never contacts the address in HTTP-only
+	# mode.
+	email {$ACME_EMAIL:noreply@example.invalid}
 }
 
 {$DOMAIN::80} {
