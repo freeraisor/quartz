@@ -4,7 +4,6 @@
 .claude
 node_modules
 public
-deploy
 docs
 spec
 references
@@ -12,3 +11,9 @@ references
 !CLAUDE.md
 !AGENTS.md
 !README.md
+
+# Trim deploy/ to just the runtime artefacts the Dockerfile needs.
+# Caddyfile is COPYed in the runtime stage; everything else (compose,
+# scripts, .env) is for the host, not the image.
+deploy/*
+!deploy/Caddyfile
